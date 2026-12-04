@@ -101,7 +101,7 @@
     },
     {
       "Baseline": "Token-weighted pooled native vectors",
-      "Candidate methods": "Direct whole-span Cohere embeddings, hierarchy for oversized inputs; symmetric mode comparison",
+      "Candidate methods": "Direct whole-span Qwen3 embeddings, hierarchy for oversized inputs; Qwen3 input modes (no instruction, shared instruction, query-side instruction) and vector length",
       "Evaluation and controls": "Same input texts; translation variants; no silent truncation; isolate model spaces",
       "Experiment ID": "REP-01",
       "Metrics": "Recall@k, graded nDCG, translation stability, cost",
@@ -196,7 +196,8 @@
       "Experiment ID": "SYS-01",
       "Metrics": "Reused vectors, changed rows, equality, elapsed time",
       "Question": "Can research iterate without global rebuilds?",
-      "Status": "Planned"
+      "Status": "Planned",
+      "Run references": "Harness smoke check, not a SYS-01 result: run 1585 (smoke module, smoke slice, qwen3-8b-1024, zero spend, reused on rerun); 1586-1587 parameter and space changes; 1588 instruction-mode space refused without --spend-limit and recorded as failed"
     },
     {
       "Baseline": "Native/window retrieval",

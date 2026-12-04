@@ -61,6 +61,23 @@ CREATE INDEX IF NOT EXISTS incoming ON edges(dst,kind);
 CREATE INDEX IF NOT EXISTS edges_by_scope ON edges(stage,scope);
 CREATE TABLE IF NOT EXISTS comparisons(run INTEGER PRIMARY KEY REFERENCES runs, left_id TEXT NOT NULL,
  left_end TEXT, right_id TEXT NOT NULL, scores TEXT NOT NULL, pairs TEXT NOT NULL, members TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS compositions(run INTEGER NOT NULL REFERENCES runs, id INTEGER NOT NULL,
+ edition_id TEXT NOT NULL, scale TEXT, first INTEGER NOT NULL, last INTEGER NOT NULL,
+ origins TEXT NOT NULL, gaps TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(run,id));
+CREATE TABLE IF NOT EXISTS composition_members(run INTEGER NOT NULL, composition INTEGER NOT NULL,
+ pos INTEGER NOT NULL, unit TEXT NOT NULL, PRIMARY KEY(run,composition,pos));
+CREATE TABLE IF NOT EXISTS containment(run INTEGER NOT NULL, parent INTEGER NOT NULL, child INTEGER NOT NULL,
+ PRIMARY KEY(run,parent,child));
+CREATE TABLE IF NOT EXISTS alignments(run INTEGER NOT NULL REFERENCES runs, id INTEGER NOT NULL,
+ left_edition TEXT NOT NULL, right_edition TEXT NOT NULL, left_composition INTEGER, right_composition INTEGER,
+ raw REAL, normalized REAL, left_coverage REAL, right_coverage REAL, evidence TEXT NOT NULL,
+ PRIMARY KEY(run,id));
+CREATE TABLE IF NOT EXISTS alignment_pairs(run INTEGER NOT NULL, alignment INTEGER NOT NULL, pos INTEGER NOT NULL,
+ left_unit TEXT NOT NULL, right_unit TEXT NOT NULL, score REAL, PRIMARY KEY(run,alignment,pos));
+CREATE TABLE IF NOT EXISTS candidates(run INTEGER NOT NULL REFERENCES runs, query TEXT NOT NULL,
+ rank INTEGER NOT NULL, target TEXT NOT NULL, scores TEXT NOT NULL, PRIMARY KEY(run,query,rank));
+CREATE TABLE IF NOT EXISTS judgments(id INTEGER PRIMARY KEY, subject TEXT NOT NULL, verdict TEXT NOT NULL,
+ rationale TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL, run INTEGER REFERENCES runs, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spend(at TEXT NOT NULL, space TEXT NOT NULL, language TEXT, texts INTEGER NOT NULL,
  chars INTEGER NOT NULL, tokens INTEGER NOT NULL, usd REAL NOT NULL, purpose TEXT NOT NULL);
 """

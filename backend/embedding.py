@@ -111,15 +111,26 @@ class OpenRouter:
     workers = 4
     per_text = 0.0
 
-    def __init__(self, name, model, price, limit, dimensions, languages):
+    def __init__(self, name, model, price, limit, dimensions, languages, instruction=None):
         self.name, self.model, self.price, self.limit = name, model, price, limit
-        self.dimensions, self.languages = dimensions, tuple(languages)
+        self.dimensions, self.languages, self.instruction = dimensions, tuple(languages), instruction
 
     def descriptor(self):
-        return {"provider": "openrouter", "model": self.model, "dimensions": self.dimensions, "instruction": None}
+        return {"provider": "openrouter", "model": self.model, "dimensions": self.dimensions,
+                "instruction": self.instruction}
 
     def prepare(self, text):
-        return text
+        # Qwen3-Embedding's instruction format; without one, the text goes in as it is.
+        return f"Instruct: {self.instruction}\nQuery:{text}" if self.instruction else text
+
+    def variant(self, dimensions=None, instruction=None):
+        """The same model under other input settings: a different space."""
+        changed = OpenRouter(self.name, self.model, self.price, self.limit, dimensions or self.dimensions,
+                             self.languages, instruction)
+        if space_key(changed) == space_key(self):
+            return self
+        changed.name = f"{self.name}:{digest(space_key(changed).encode())[:8]}"
+        return changed
 
     def too_long(self, text):
         # No tokenizer endpoint. Two UTF-8 bytes per token is a floor for these languages, so
@@ -166,6 +177,17 @@ def active():
     return SPACES[ACTIVE]
 
 
+def space(spec):
+    """A space from a registry name, or from {"base": name, "dimensions": n, "instruction": text}."""
+    if isinstance(spec, str):
+        return SPACES[spec]
+    base = SPACES[spec["base"]]
+    extra = set(spec) - {"base", "dimensions", "instruction"}
+    if extra or not hasattr(base, "variant"):
+        raise ValueError(f"Unsupported space settings: {sorted(extra) or spec['base']}")
+    return base.variant(spec.get("dimensions"), spec.get("instruction"))
+
+
 def space_key(space):
     """The space's name in the database: its descriptor as sorted JSON."""
     return json.dumps(space.descriptor(), sort_keys=True)
@@ -196,7 +218,7 @@ class Budget:
         if not space.price:
             return
         cost = self.cost(space, tokens, texts)
-        need = f"{purpose}: about {tokens:,} tokens, ${cost:.2f} on {space.name}"
+        need = f"{purpose}: about {tokens:,} tokens, ${cost:.4f} on {space.name}"
         if self.limit is None:
             raise SpendRefused(f"{need}. Paid embedding needs --spend-limit USD.")
         if self.spent + cost > self.limit:
@@ -332,6 +354,30 @@ def text_vectors(db, space, texts, budget, language, purpose):
     return [stored[hashes[t]] for t in texts]
 
 
+def assemble(rows):
+    """Entity vectors from (entity, vector bytes, part length) rows ordered by entity and part.
+    A split input is the length-weighted mean of its parts. Yields (entity, vector, multipart)."""
+    for entity, parts_ in groupby(rows, lambda r: r[0]):
+        group = [(np.frombuffer(data, dtype="<f4"), weight) for _, data, weight in parts_]
+        if len(group) == 1:
+            yield entity, group[0][0], False
+        else:
+            yield entity, normalize(sum(v * w for v, w in group)), True
+
+
+def edition_vectors(db, space, edition, budget, purpose):
+    """Unit and span vectors of one edition in any space, embedding only what the cache lacks."""
+    key = space_key(space)
+    inputs, missing = edition_inputs(db, edition, space, key)
+    embed_missing(db, space, key, missing, budget, db.execute(
+        "SELECT language FROM editions WHERE id=?", (edition,)).fetchone()[0], purpose)
+    data = {}
+    for h in {row[4] for row in inputs}:
+        data[h] = db.execute("SELECT data FROM vectors WHERE space=? AND digest=?", (key, h)).fetchone()[0]
+    rows = sorted(((entity, part, data[h], hi - lo) for entity, part, lo, hi, h in inputs), key=lambda r: r[:2])
+    return {entity: vector for entity, vector, _ in assemble((e, d, w) for e, _, d, w in rows)}
+
+
 class Index:
     def __init__(self, db):
         row = db.execute("SELECT value FROM settings WHERE key='space'").fetchone()
@@ -346,13 +392,10 @@ class Index:
             JOIN vectors v USING(space,digest) WHERE i.space=? ORDER BY i.entity,i.part""",
             (self.space,),
         )
-        for entity, parts_ in groupby(rows, lambda r: r[0]):
-            group = [(np.frombuffer(data, dtype="<f4"), weight) for _, data, weight in parts_]
-            if len(group) == 1:
-                self.vectors[entity] = group[0][0]
-            else:
+        for entity, vector, multipart in assemble(rows):
+            self.vectors[entity] = vector
+            if multipart:
                 self.multipart.add(entity)
-                self.vectors[entity] = normalize(sum(v * w for v, w in group))
         self.editions = {
             r[0] for r in db.execute("SELECT DISTINCT edition_id FROM inputs WHERE space=?", (self.space,))
         }

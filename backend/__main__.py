@@ -38,6 +38,26 @@ def main():
     change = commands.add_parser("diff", help="Changes between two saved comparison runs")
     change.add_argument("before", type=int)
     change.add_argument("after", type=int)
+    experiment = commands.add_parser("experiment", help="Research experiments on named slices").add_subparsers(
+        dest="action", required=True)
+    trial = experiment.add_parser("run", help="Run a module in backend/experiments on a slice")
+    trial.add_argument("module")
+    trial.add_argument("--slice", required=True)
+    trial.add_argument("--set", action="append", default=[], metavar="PARAM=JSON", help="Override a parameter")
+    trial.add_argument("--spend-limit", type=float, metavar="USD", help=spend)
+    trial.add_argument("--force", action="store_true", help="Run again even when an identical run finished")
+    trial.add_argument("--holdout", action="store_true", help="Allow a holdout slice: final evaluation only")
+    listing = experiment.add_parser("list", help="Experiment runs, newest first")
+    listing.add_argument("--experiment", metavar="ID")
+    shown = experiment.add_parser("show", help="One run's parameters, inputs and statistics")
+    shown.add_argument("run", type=int)
+    experiment.add_parser("slices", help="Named slices and their roles")
+    judgment = experiment.add_parser("judge", help="Record an evaluation-only judgment from source review")
+    judgment.add_argument("subject")
+    judgment.add_argument("verdict")
+    judgment.add_argument("--rationale", required=True)
+    judgment.add_argument("--evidence", required=True, action="append", metavar="UNIT", help="Cited unit or span id")
+    judgment.add_argument("--source", required=True, help="Who judged: agent source review, or a cited scholarly work")
     args = parser.parse_args()
 
     if args.command == "serve":
@@ -74,6 +94,8 @@ def run(parser, args, db):
         print(json.dumps(diff(db, args.before, args.after), ensure_ascii=False, indent=1))
     elif args.command == "compare":
         print_comparison(db, args)
+    elif args.command == "experiment":
+        experiment_(parser, args, db)
     elif args.command == "lineage":
         report = lineage(db, args.entity)
         if args.json:
@@ -111,6 +133,46 @@ def build_(parser, args, db):
         print(f"Paid embedding spent ${result.budget.spent:.4f} on {result.space.name}")
     if result.failed:
         raise SystemExit("Inspect failed editions: " + ", ".join(sorted(result.failed)))
+
+
+def experiment_(parser, args, db):
+    from . import harness
+    from .slices import SLICES
+
+    if args.action == "slices":
+        for s in SLICES.values():
+            print(f"{s.name:16} {s.role:8} {', '.join(s.editions)}\n{'':26}{s.note}")
+    elif args.action == "judge":
+        with db:
+            number = harness.record_judgment(db, args.subject, args.verdict, args.rationale, args.evidence, args.source)
+        print(f"judgment {number}")
+    elif args.action == "show":
+        row = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (args.run,)).fetchone()
+        if not row:
+            parser.error(f"no experiment run {args.run}")
+        print(json.dumps({**dict(row), **{k: json.loads(row[k] or "null") for k in ("params", "inputs", "stats")}},
+                         ensure_ascii=False, indent=1))
+    elif args.action == "list":
+        for r in harness.history(db, args.experiment):
+            state = r["stats"].get("error") or ("running or interrupted" if not r["finished"] else
+                                                json.dumps(r["stats"].get("metrics"), ensure_ascii=False))
+            print(f"run {r['id']:>6} {r['started']} {r['scope']:40} {state}")
+    else:
+        overrides = {}
+        for item in args.set:
+            key, _, value = item.partition("=")
+            try:
+                overrides[key] = json.loads(value)
+            except json.JSONDecodeError:
+                parser.error(f"--set {key}: the value is JSON, e.g. 8, \"text\" or [2,4]")
+        try:
+            run_, reused = harness.execute(db, args.module, args.slice, overrides, args.spend_limit, args.force,
+                                           args.holdout)
+        except harness.ContractError as error:
+            raise SystemExit(f"Refused: {error}") from None
+        stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (run_,)).fetchone()[0])
+        print(f"run {run_}{' (identical finished run reused)' if reused else ''}")
+        print(json.dumps(stats, ensure_ascii=False, indent=1))
 
 
 def print_comparison(db, args):

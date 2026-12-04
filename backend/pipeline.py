@@ -246,11 +246,14 @@ class Build:
         return ran
 
     def embedded(self):
-        """Indexed editions with what neighbor eligibility depends on: vectors, work, tradition."""
+        """Indexed editions with what neighbor eligibility depends on: vectors, work, tradition.
+        Only editions with inputs in the active space count; an embed materialized under another
+        space is stale, not embedded."""
+        current = {r[0] for r in self.db.execute("SELECT DISTINCT edition_id FROM inputs WHERE space=?", (self.key(),))}
         return {
             e: fingerprint(self.output("embed", e), EDITIONS[e].work, EDITIONS[e].tradition)
             for e in sorted(EDITIONS)
-            if self.embeds(e) and self.output("embed", e)
+            if self.embeds(e) and self.output("embed", e) and e in current
         }
 
     def index(self):

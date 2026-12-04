@@ -2,8 +2,7 @@
 
 **Project:** Sutra Orbis Mana  
 **Plan:** [Automated narrative composition and cross-text discovery](https://sulion.services.ahara.io/?plan=e9274f5c-d16e-4955-84bb-59bf48420215)  
-**Experiment registry:** `docs/design/narrative-experiments.dataset.json`  
-**Intended location:** `docs/design/narrative-discovery.md`
+**Experiment registry:** `docs/design/narrative-experiments.dataset.json`
 
 ## 1. Scope and required behavior
 
@@ -11,7 +10,7 @@ Discover previously unknown cross-cultural parallels from unannotated primary te
 
 Required capabilities are variable-length multiscale composition, overlapping hypotheses, independently supported discontinuous joins, two complementary discovery paths (intrinsic and comparative), partial and whole-span order-sensitive alignment, independent analytical views, source evidence and agent-run tuning. No handcrafted narratives, event tags, motif taxonomy, curated match edges or hardcoded textual examples. Evaluation-only judgments may be used, isolated from discovery; no user annotation workflow. Algorithms below are concrete starting points; alternatives are permitted if experiments demonstrate equivalent or better capabilities. Do not turn every proposed technique into a mandatory subsystem.
 
-This design elaborates root phases 4–5 and the quality pass. It depends on completion of Source-scoped analysis iteration and removal of the curated layer. Do not initiate full-corpus embedding without separate authorization. Use the actual Cohere integration and recipe; existing Nomic vectors are a separate baseline, not a compatible space. Preserve the existing local Python/SQLite pipeline, source-scoped stages, run lineage, cache and exploratory React/TypeScript application. The agent does research and analysis, not the user. No deployment or productionization.
+This design elaborates root phases 4–5 and the quality pass. It depends on completion of Source-scoped analysis iteration and removal of the curated layer. The corpus is embedded only as a step of the embedding plan this research produces. Embedding uses Qwen3-Embedding-8B through OpenRouter, defined as spaces in `backend/embedding.py`; Nomic vectors and the cached Cohere test vectors are separate baselines, not compatible spaces. Preserve the existing local Python/SQLite pipeline, source-scoped stages, run lineage, cache and exploratory React/TypeScript application. The agent does research and analysis, not the user. No deployment or productionization.
 
 ## 2. Architecture
 
@@ -37,7 +36,13 @@ Use stable edition/native unit IDs, locators, source order and existing material
 
 A composition records edition, ordered members (ranges or IDs), covered intervals, optional child references, scale, origin, boundary/merge evidence and run ID. Contiguous ranges cannot skip records. Discontinuous members record explicit gaps and continuity evidence. No composition across editions. Containment edges are acyclic and strictly nested; overlap is allowed outside containment. Deduplicate identical memberships while retaining origins; avoid enumerating all substrings. No forced universal root. Cross-source edges are separate from membership.
 
-Key representations by source/input digest, model, input mode, dimensions, preprocessing and recipe. Evaluate symmetric same-mode Cohere comparison versus asymmetric search modes; never mix incompatible spaces or silently truncate. Reuse cached vectors; parameter-only experiments on existing vectors must not re-embed. Scoped rebuilds update only affected products and edges; check incremental versus complete recomputation on bounded slices. Inspect the actual implementation before choosing schema changes. Existing graph and saved comparison lineage are integration targets, not reasons to rebuild them.
+Key representations by source/input digest, model, input mode, dimensions, preprocessing and recipe. Evaluate Qwen3 without an instruction, with one shared instruction on both sides, and with a query-side instruction against plain documents; each mode is its own space. Never mix incompatible spaces or silently truncate. Reuse cached vectors; parameter-only experiments on existing vectors must not re-embed. Scoped rebuilds update only affected products and edges; check incremental versus complete recomputation on bounded slices. Inspect the actual implementation before choosing schema changes. Existing graph and saved comparison lineage are integration targets, not reasons to rebuild them.
+
+### Experiment harness
+
+An experiment is a module in `backend/experiments/` naming its registry ID, default parameters and a `run(ctx)` function, executed with `python -m backend experiment run <module> --slice <name>`. Each execution is a run of stage `experiment` whose fingerprint covers the module's code, its parameters, the slice's extract and spans outputs and every embedding space it uses. An identical finished run is reused; a changed one is a new dated run; a failed run keeps its error and discards its outputs.
+
+Outputs are rows scoped to the run, so runs coexist for comparison: compositions with their members, gaps, origins and evidence, and containment edges between them (a composition may sit in several hierarchies; strict containment keeps them acyclic); alignments with ordered pairs and separate raw, normalized and coverage scores; retrieval candidates with all their scores; and metrics in the run's statistics. Recording enforces the composition contract above. Slices are named edition sets in `backend/slices.py` with a smoke, development or holdout role; a holdout slice runs only with `--holdout`. Evaluation judgments have their own table, which the harness passes only to modules declared as evaluation. Vectors for any space come through the shared cache under the spend guard. The registry dataset references the runs behind each experiment's results and decision.
 
 ## 4. Intrinsic multiscale segmentation
 
@@ -138,14 +143,14 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 
 ## 10. Delivery and acceptance
 
-Follow the seven-phase [implementation plan](https://sulion.services.ahara.io/?plan=e9274f5c-d16e-4955-84bb-59bf48420215). Foundation, curated-layer removal and embedding authorization constraints take precedence.
+Follow the [implementation plan](https://sulion.services.ahara.io/?plan=e9274f5c-d16e-4955-84bb-59bf48420215). Foundation, curated-layer removal and embedding constraints take precedence.
 
-1. Inspect the source-scoped pipeline and Cohere integration; establish authorized corpus slices, baselines and evaluation protocol.
+1. Build the experiment harness, output tables, slices and registry links on the source-scoped pipeline; then establish development and held-out slices, baselines and evaluation protocol.
 2. Implement and tune multiscale boundary detection and ordered hierarchical composition; persist reusable evidence. Evaluate noncontiguous joining separately.
 3. Implement compatible span representations and independent anchor-driven cross-text alignment; measure pruning recall and alignment quality, retaining candidate span origins.
 4. Investigate additional continuity, abstraction, distributional, relational and contrast views; retain useful approaches and extend where evidence warrants.
 5. Integrate selected approaches into the existing graph, reader, comparison runs and exploratory UI; verify scoped rebuilds and cache reuse. Agent performs iterative analysis, not user labeling.
-6. After explicit embedding release, scale to authorized corpus and repeat held-out evaluation; report findings, failures, costs and chosen recipes. Preserve root full-corpus and UI deliverables.
+6. Embed the corpus as a step of the embedding plan this research produces, then repeat held-out evaluation; report findings, failures, costs and chosen recipes. Preserve root full-corpus and UI deliverables.
 
 Acceptance requires automatically discovered coherent variable-scale spans, independent boundary-free cross-text discovery, meaningful partial and whole-span alignments, and useful contrast views on unannotated held-out sources. Inspect source evidence, not just counts, screenshots, software tests or known matches. Compare against native/window baselines and report limitations and negative results. If discovery remains poor, investigate and iterate rather than quietly substituting generic clustering, fixed windows or manual labels. The research program is extensible; alternatives are encouraged when they preserve the intended capabilities and demonstrate value.
 

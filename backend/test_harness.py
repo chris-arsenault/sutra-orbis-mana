@@ -1,0 +1,230 @@
+import json
+import sys
+import unittest
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+from . import corpus, embedding, harness
+from .embedding import SpendRefused, space, space_key
+from .slices import Slice
+
+TEXTS = {"a": ["one", "two", "", "four", "five"], "b": ["uno", "dos", "tres"], "c": ["x"]}
+
+
+def fixture(db):
+    """Three editions with units (a blank one in a), two-unit windows and built extract/spans."""
+    for edition, texts in TEXTS.items():
+        db.execute("INSERT INTO editions(id,work,tradition,language) VALUES(?,?,?,'en')", (edition, edition, "t"))
+        for pos, text in enumerate(texts):
+            db.execute("INSERT INTO units(id,edition_id,pos,ref,text) VALUES(?,?,?,?,?)",
+                       (f"{edition}/{pos}", edition, pos, str(pos), text))
+        for start in range(0, len(texts) - 1, 2):
+            span = f"window/{edition}/{start}"
+            db.execute("INSERT INTO spans(id,edition_id,kind) VALUES(?,?,'window')", (span, edition))
+            for i in range(2):
+                db.execute("INSERT INTO members VALUES(?,?,?)", (span, f"{edition}/{start + i}", i))
+        run = db.execute("INSERT INTO runs(stage,scope,fingerprint,params,inputs,started) VALUES('x','x','x','{}','{}','now')").lastrowid
+        for stage in ("extract", "spans"):
+            db.execute("INSERT INTO materializations VALUES(?,?,?,?,?)", (stage, edition, run, "f", f"{stage}-{edition}"))
+    db.commit()
+
+
+def experiment(name, body, params=None, role="discovery", space_params=()):
+    module = ModuleType(f"backend.experiments.{name}")
+    module.__file__ = __file__
+    module.EXPERIMENT, module.PARAMS, module.ROLE, module.SPACE_PARAMS = "TEST-01", params or {"k": 1}, role, space_params
+    module.run = body
+    sys.modules[module.__name__] = module
+    return module
+
+
+class HarnessTests(unittest.TestCase):
+    def setUp(self):
+        self.db = corpus.connect(":memory:")
+        self.addCleanup(self.db.close)
+        fixture(self.db)
+        slices = {"dev": Slice("dev", "dev", ("a", "b"), ""), "final": Slice("final", "holdout", ("a", "b"), "")}
+        patcher = patch.dict(harness.SLICES, slices, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.calls = []
+
+        def embed(texts):
+            self.calls.append(list(texts))
+            return [np.ones(4, dtype="<f4") for _ in texts], 2 * len(texts)
+
+        self.paid = SimpleNamespace(
+            name="paid", price=1000.0, per_text=0.0, dimensions=4, batch=8, workers=1, embed=embed,
+            languages=("en",), descriptor=lambda: {"provider": "test", "dimensions": 4},
+            prepare=lambda text: text, too_long=lambda text: False)
+        spaces = patch.dict(embedding.SPACES, {"paid": self.paid})
+        spaces.start()
+        self.addCleanup(spaces.stop)
+
+    def run_(self, name, body, slice_="dev", overrides=None, **kwargs):
+        experiment(name, body, **{k: v for k, v in kwargs.items() if k in ("params", "role", "space_params")})
+        options = {k: v for k, v in kwargs.items() if k in ("spend_limit", "force", "holdout")}
+        return harness.execute(self.db, name, slice_, overrides, log=lambda *_: None, **options)
+
+    def recorded(self, table, run):
+        return self.db.execute(f"SELECT count(*) FROM {table} WHERE run=?", (run,)).fetchone()[0]
+
+    def test_identical_runs_are_reused_and_parameter_changes_make_a_new_run(self):
+        def body(ctx):
+            ctx.composition("a", ["a/0", "a/1"], "test")
+            ctx.metric("k", ctx.params["k"])
+
+        first, reused = self.run_("t_reuse", body)
+        self.assertFalse(reused)
+        self.assertEqual(self.run_("t_reuse", body), (first, True))
+        second, reused = self.run_("t_reuse", body, overrides={"k": 2})
+        self.assertNotEqual(second, first)
+        self.assertFalse(reused)
+        self.assertEqual(self.recorded("compositions", first), 1)
+        self.assertEqual(self.recorded("compositions", second), 1)
+        stats = json.loads(self.db.execute("SELECT stats FROM runs WHERE id=?", (second,)).fetchone()[0])
+        self.assertEqual(stats["metrics"], {"k": 2})
+        with patch.object(harness, "module_digest", return_value="changed code"):
+            self.assertFalse(self.run_("t_reuse", body)[1])
+        with self.assertRaisesRegex(harness.ContractError, "no parameters"):
+            self.run_("t_reuse", body, overrides={"typo": 1})
+
+    def test_a_failed_run_keeps_its_error_and_none_of_its_outputs(self):
+        def body(ctx):
+            ctx.composition("a", ["a/0"], "test")
+            raise RuntimeError("method broke")
+
+        with self.assertRaisesRegex(RuntimeError, "method broke"):
+            self.run_("t_fail", body)
+        run, output, stats = self.db.execute(
+            "SELECT id,output,stats FROM runs WHERE stage='experiment'").fetchone()
+        self.assertIsNone(output)
+        self.assertIn("method broke", json.loads(stats)["error"])
+        self.assertEqual(self.recorded("compositions", run), 0)
+        self.assertEqual(self.recorded("composition_members", run), 0)
+        with self.assertRaises(RuntimeError):
+            self.run_("t_fail", body)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM runs WHERE stage='experiment'").fetchone()[0], 2)
+
+    def test_compositions_follow_the_data_contract(self):
+        failures = {
+            "units of a only": lambda c: c.composition("a", ["a/0", "b/1"], "t"),
+            "source order": lambda c: c.composition("a", ["a/1", "a/0"], "t"),
+            "skips text at 1 places": lambda c: c.composition("a", ["a/0", "a/3"], "t"),
+            "not in slice": lambda c: c.composition("c", ["c/0"], "t"),
+            "strictly contains": lambda c: c.contain(c.composition("a", ["a/0"], "t"), c.composition("a", ["a/1"], "t")),
+            "one edition": lambda c: c.contain(c.composition("a", ["a/0", "a/1"], "t"), c.composition("b", ["b/0"], "t")),
+        }
+        for n, (message, body) in enumerate(failures.items()):
+            with self.subTest(message), self.assertRaisesRegex(harness.ContractError, message):
+                self.run_(f"t_contract{n}", lambda ctx, body=body: body(ctx))
+
+        def body(ctx):
+            # Skipping the blank unit a/2 is not a gap; skipping a/1 is, and states its evidence.
+            ctx.composition("a", ["a/1", "a/3"], "t")
+            child = ctx.composition("a", ["a/0", "a/1"], "boundary")
+            again = ctx.composition("a", ["a/0", "a/1"], "alignment", evidence={"run": 7})
+            parent = ctx.composition("a", ["a/0", "a/1", "a/3", "a/4"], "merge", children=[child])
+            ctx.composition("a", ["a/0", "a/3"], "resumption", gap_evidence=["same speaker"], children=())
+            ctx.contain(parent, child)
+            ctx.metric("same", child == again)
+
+        run, _ = self.run_("t_valid", body)
+        origins, evidence = self.db.execute("SELECT origins,evidence FROM compositions WHERE run=? AND id=2", (run,)).fetchone()
+        self.assertEqual(json.loads(origins), ["boundary", "alignment"])
+        self.assertEqual(json.loads(evidence), {"boundary": None, "alignment": {"run": 7}})
+        self.assertEqual([tuple(r) for r in self.db.execute("SELECT parent,child FROM containment WHERE run=?", (run,))],
+                         [(3, 2)])
+        gaps = json.loads(self.db.execute("SELECT gaps FROM compositions WHERE run=? AND id=4", (run,)).fetchone()[0])
+        self.assertEqual(gaps, [{"after": "a/0", "before": "a/3", "omitted": 1, "evidence": "same speaker"}])
+
+    def test_alignments_advance_in_order_on_both_sides(self):
+        bad = {
+            "without crossing": [("a/0", "b/1", 1.0), ("a/1", "b/0", 1.0)],
+            "or repeating": [("a/0", "b/0", 1.0), ("a/0", "b/0", 1.0)],
+            "joins two editions": [("a/0", "a/1", 1.0)],
+            "one edition": [("a/0", "b/0", 1.0), ("a/1", "c/0", 1.0)],
+        }
+        for n, (message, pairs) in enumerate(bad.items()):
+            with self.subTest(message), self.assertRaisesRegex(harness.ContractError, message):
+                self.run_(f"t_align{n}", lambda ctx, pairs=pairs: ctx.alignment(pairs))
+
+        def body(ctx):
+            left = ctx.composition("a", ["a/0", "a/1"], "t")
+            ctx.alignment([("a/0", "b/0", 0.9), ("a/1", "b/0", 0.5), ("a/3", "b/2", 0.7)], raw=2.1, normalized=0.7,
+                          left_coverage=0.75, right_coverage=0.67, left_composition=left, evidence={"gap_open": 1})
+            ctx.candidate("a/0", 1, "b/0", {"cosine": 0.9, "csls": 0.4})
+
+        run, _ = self.run_("t_align_ok", body)
+        self.assertEqual(tuple(self.db.execute("SELECT raw,normalized,left_coverage FROM alignments WHERE run=?",
+                                               (run,)).fetchone()), (2.1, 0.7, 0.75))
+        self.assertEqual(self.recorded("alignment_pairs", run), 3)
+        self.assertEqual(json.loads(self.db.execute("SELECT scores FROM candidates WHERE run=?", (run,)).fetchone()[0]),
+                         {"cosine": 0.9, "csls": 0.4})
+
+    def test_holdout_slices_need_an_explicit_flag(self):
+        with self.assertRaisesRegex(harness.ContractError, "--holdout"):
+            self.run_("t_holdout", lambda ctx: None, slice_="final")
+        self.assertFalse(self.run_("t_holdout", lambda ctx: None, slice_="final", holdout=True)[1])
+
+    def test_judgments_reach_evaluation_modules_only(self):
+        seen = {}
+
+        def discovery(ctx):
+            seen["discovery"] = [hasattr(ctx, a) for a in ("judgments", "judge", "db")]
+
+        def evaluation(ctx):
+            seen["evaluation"] = [j["verdict"] for j in ctx.judgments()]
+            ctx.judge("a/0~b/0", "parallel", "same order of events", ["a/0", "b/0"], "evaluation run")
+
+        self.run_("t_discovery", discovery)
+        self.assertEqual(seen["discovery"], [False, False, False])
+        with self.assertRaisesRegex(harness.ContractError, "names its subject"):
+            harness.record_judgment(self.db, "a/1~b/1", "parallel", "", ["a/1"], "agent source review")
+        harness.record_judgment(self.db, "a/1~b/1", "unrelated", "different topics", ["a/1", "b/1"], "agent source review")
+        first, _ = self.run_("t_eval", evaluation, role="evaluation")
+        self.assertEqual(seen["evaluation"], ["unrelated"])
+        # The judgment the run recorded is an input now, so the same evaluation runs again.
+        second, reused = self.run_("t_eval", evaluation, role="evaluation")
+        self.assertFalse(reused)
+        self.assertEqual(seen["evaluation"], ["unrelated", "parallel"])
+        self.assertEqual(self.recorded("judgments", first), 1)
+
+    def test_vectors_come_through_the_cache_and_the_spend_guard(self):
+        def body(ctx):
+            vectors = ctx.vectors("a", ctx.params["space"])
+            ctx.metric("vectors", sorted(vectors))
+
+        params = {"space": "paid", "k": 1}
+        with self.assertRaises(SpendRefused):
+            self.run_("t_vectors", body, params=params, space_params=("space",))
+        self.assertEqual(self.calls, [])
+        run, _ = self.run_("t_vectors", body, params=params, space_params=("space",), spend_limit=1.0)
+        embedded = sum(len(c) for c in self.calls)
+        self.assertEqual(embedded, 6)  # four units with text and two windows
+        stats = json.loads(self.db.execute("SELECT stats FROM runs WHERE id=?", (run,)).fetchone()[0])
+        self.assertEqual(stats["metrics"]["vectors"], ["a/0", "a/1", "a/3", "a/4", "window/a/0", "window/a/2"])
+        self.assertGreater(stats["spend"], 0)
+        # A parameter-only change reuses every cached vector and needs no spend limit.
+        self.run_("t_vectors", body, params=params, space_params=("space",), overrides={"k": 2})
+        self.assertEqual(sum(len(c) for c in self.calls), embedded)
+        with self.assertRaisesRegex(harness.ContractError, "SPACE_PARAMS"):
+            self.run_("t_undeclared", body, params=params)
+
+    def test_qwen_input_modes_are_separate_spaces(self):
+        base = space("qwen3-8b-1024")
+        self.assertIs(space({"base": "qwen3-8b-1024"}), base)
+        instructed = space({"base": "qwen3-8b-1024", "instruction": "Retrieve parallel passages"})
+        shorter = space({"base": "qwen3-8b-1024", "dimensions": 512})
+        self.assertEqual(len({space_key(base), space_key(instructed), space_key(shorter)}), 3)
+        self.assertEqual(instructed.prepare("text"), "Instruct: Retrieve parallel passages\nQuery:text")
+        self.assertEqual(base.prepare("text"), "text")
+        self.assertNotEqual(instructed.name, base.name)
+        with self.assertRaises(ValueError):
+            space({"base": "nomic-v1.5", "instruction": "x"})
+
+
+if __name__ == "__main__":
+    unittest.main()

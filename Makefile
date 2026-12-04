@@ -17,7 +17,7 @@ serve:
 	$(PYTHON) -m backend serve
 
 check:
-	$(PYTHON) -m unittest -v backend.test_research
+	$(PYTHON) -m unittest -v backend.test_research backend.test_harness
 	pnpm --dir frontend lint
 	pnpm --dir frontend build
 
