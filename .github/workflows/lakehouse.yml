@@ -74,7 +74,7 @@ jobs:
           export SUTRA_EXPERIMENT_TABLE="$(jq -er '.schema' <<< "$setup").experiment_runs"
           export SUTRA_DATA="$RUNNER_TEMP/sutra"
           token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
-            --duration-seconds 3600 --query WebIdentityToken --output text)
+            --duration-seconds 1800 --query WebIdentityToken --output text)
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
           export SUTRA_EXPERIMENT_INPUT_SNAPSHOT="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-inputs/lakehouse-dev-v1"
