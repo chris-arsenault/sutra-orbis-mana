@@ -6,3 +6,6 @@ node_modules/
 dist/
 *.tsbuildinfo
 .ruff_cache/
+.terraform/
+*.tfstate
+*.tfstate.*

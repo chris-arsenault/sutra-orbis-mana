@@ -1,0 +1,51 @@
+name: Lakehouse
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/lakehouse.yml
+      - infrastructure/terraform/**
+      - backend/databricks_runs.py
+      - backend/harness.py
+      - backend/test_databricks.py
+      - requirements-databricks.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sutra-lakehouse
+
+env:
+  DATABRICKS_HOST: https://dbc-26ad6f82-50f2.cloud.databricks.com
+  DATABRICKS_CLIENT_ID: eadf073b-b9a6-4c35-a50b-2bb62b6bee0e
+  DATABRICKS_AUTH_TYPE: env-oidc
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.0'
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::559098897826:role/ahara-sutra-orbis-mana-databricks
+          aws-region: us-west-2
+
+      - name: Apply project storage and MLflow
+        working-directory: infrastructure/terraform
+        run: |
+          set -euo pipefail
+          terraform init -input=false
+          token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
+            --duration-seconds 300 --query WebIdentityToken --output text)
+          echo "::add-mask::$token"
+          export DATABRICKS_OIDC_TOKEN="$token"
+          terraform apply -input=false -auto-approve
