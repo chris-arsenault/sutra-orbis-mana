@@ -1,0 +1,211 @@
+{
+  "schema": {
+    "fields": {
+      "Baseline": {
+        "type": "string"
+      },
+      "Candidate methods": {
+        "type": "string"
+      },
+      "Decision and rationale": {
+        "type": "string"
+      },
+      "Evaluation and controls": {
+        "type": "string"
+      },
+      "Experiment ID": {
+        "type": "string"
+      },
+      "Limitations": {
+        "type": "string"
+      },
+      "Metrics": {
+        "type": "string"
+      },
+      "Observed results": {
+        "type": "string"
+      },
+      "Question": {
+        "type": "string"
+      },
+      "Recipe and parameters": {
+        "type": "string"
+      },
+      "Run references": {
+        "type": "string"
+      },
+      "Scope and split": {
+        "type": "string"
+      },
+      "Status": {
+        "allowed": [
+          "Planned",
+          "Running",
+          "Supported",
+          "Contradicted",
+          "Inconclusive",
+          "Set aside"
+        ],
+        "type": "string"
+      }
+    },
+    "keys": [
+      "Experiment ID"
+    ]
+  },
+  "items": [
+    {
+      "Baseline": "Mechanical windows; adjacent cosine; lexical cohesion",
+      "Candidate methods": "Multiscale left/right centroid distance; robust prominence; penalized change-point DP",
+      "Evaluation and controls": "Different genres, native granularity, held-out editions; compare source divisions without treating them as truth",
+      "Experiment ID": "SEG-01",
+      "Metrics": "Boundary F1 with tolerance, WindowDiff where references exist, span length, overmerge/oversplit, downstream utility",
+      "Question": "Can context discontinuity recover coherent variable-length units?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Centroid change-point",
+      "Candidate methods": "Mean pairwise distance; energy distance; kernel MMD",
+      "Evaluation and controls": "Matched windows and scales; short and heterogeneous units; same evaluation split",
+      "Experiment ID": "SEG-02",
+      "Metrics": "Boundary quality, runtime, incremental benefit",
+      "Question": "Does distributional context improve boundary detection?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Semantic-only",
+      "Candidate methods": "Entity/coreference, speaker/frame, temporal/causal cues, headings as soft priors; bounded LLM join/split/uncertain",
+      "Evaluation and controls": "Ablate signals, obscure names, test narrative and non-narrative passages",
+      "Experiment ID": "SEG-03",
+      "Metrics": "Boundary quality, error type, source evidence, cost",
+      "Question": "Which automatic continuity signals improve segmentation?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Flat segmentation; fixed windows",
+      "Candidate methods": "Adjacent constrained agglomeration, Ward-like cost plus boundary/continuity, top-down alternatives",
+      "Evaluation and controls": "Inspect all scales; no forced root; test embedded discourse and varying lengths",
+      "Experiment ID": "COMP-01",
+      "Metrics": "Span IoU/coverage, coherence, overmerge, downstream retrieval",
+      "Question": "Can ordered joining recover coherent hierarchical spans?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Contiguous-only",
+      "Candidate methods": "Within-work candidate retrieval, referential/event continuity and gap penalty",
+      "Evaluation and controls": "Interruption/resumption and unrelated topical controls; inspect omitted intervals",
+      "Experiment ID": "COMP-02",
+      "Metrics": "Link precision, coverage, unsupported joins",
+      "Question": "Can interrupted compositions be recovered without topical overjoining?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Token-weighted pooled native vectors",
+      "Candidate methods": "Direct whole-span Cohere embeddings, hierarchy for oversized inputs; symmetric mode comparison",
+      "Evaluation and controls": "Same input texts; translation variants; no silent truncation; isolate model spaces",
+      "Experiment ID": "REP-01",
+      "Metrics": "Recall@k, graded nDCG, translation stability, cost",
+      "Question": "Which span embedding construction captures meaning best?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Native nearest neighbors; window retrieval",
+      "Candidate methods": "Multiscale anchors, sparse work-pair chaining, local dense blocks, affine-gap Smith–Waterman",
+      "Evaluation and controls": "Exhaustive small slices; weak anchors, gaps, partial matches, differing granularity",
+      "Experiment ID": "ALIGN-01",
+      "Metrics": "Candidate recall, alignment coverage/order, precision, runtime",
+      "Question": "Can unknown larger parallels be discovered independently of precomputed spans?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Holistic cosine; unordered matching",
+      "Candidate methods": "Local/global alignment, constrained DTW; calibrated substitution and gap penalties",
+      "Evaluation and controls": "Shuffle sequence, insert/delete, length-matched hard negatives",
+      "Experiment ID": "ALIGN-02",
+      "Metrics": "Score degradation under shuffle, traceback quality, coverage, false positives",
+      "Question": "Does sequence matching capture progression rather than topic?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Holistic cosine",
+      "Candidate methods": "Optimal transport; symmetric best-match coverage",
+      "Evaluation and controls": "Reordered units, length imbalance, repeated generic phrases",
+      "Experiment ID": "REP-02",
+      "Metrics": "Retrieval quality, coverage, runtime",
+      "Question": "Does distributional matching recover shared content despite different composition?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Raw span embeddings",
+      "Candidate methods": "Open-form cited synopsis; role anonymization; abstract embeddings",
+      "Evaluation and controls": "Name masking, lexical dissimilarity, audit unsupported additions and lost distinctions",
+      "Experiment ID": "REP-03",
+      "Metrics": "Recall, nDCG, evidence fidelity, cost",
+      "Question": "Does source-grounded abstraction improve discovery beyond wording?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Sequential and holistic vectors",
+      "Candidate methods": "Automatic open predicate/argument extraction; role-normalized graph matching; argument structures",
+      "Evaluation and controls": "No fixed event taxonomy; audit grounding; topical hard negatives",
+      "Experiment ID": "REP-04",
+      "Metrics": "Structural match quality, evidence fidelity, coverage, cost",
+      "Question": "Can relational representations recover structural parallels and distinctions?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Cosine alone",
+      "Candidate methods": "Evidence-grounded pair inference; entailment/contradiction models; outcome differences",
+      "Evaluation and controls": "Swap sides; topical disagreement, missing evidence and different outcome controls",
+      "Experiment ID": "DIFF-01",
+      "Metrics": "Precision, symmetry, calibration, abstention",
+      "Question": "Can meaningful contrasts be identified independent of similarity?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Raw cosine and alignment scores",
+      "Candidate methods": "CSLS/local margin; frequency weights; length/coverage normalization; empirical null",
+      "Evaluation and controls": "Related editions, generic phrases, repeated anchors, shuffled and matched unrelated blocks",
+      "Experiment ID": "RANK-01",
+      "Metrics": "Hubness, false-positive rate, diversity, recall",
+      "Question": "Can calibration reduce boilerplate and duplicate dominance?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Independent view rankings",
+      "Candidate methods": "Union candidates; rank fusion; calibrated reranker; cross-encoder optional",
+      "Evaluation and controls": "Held-out work families; stratified reviewed results including low ranks; no evaluation labels as features",
+      "Experiment ID": "RANK-02",
+      "Metrics": "Precision@k, nDCG, diversity, novelty uncertainty, coverage",
+      "Question": "Which multi-view candidate and reranking strategy yields useful discoveries?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Best non-trained baseline",
+      "Candidate methods": "Self-supervised boundary/sequence encoder, contrastive transformations, optional custom ML",
+      "Evaluation and controls": "Hold out work families; avoid translation identity and genre shortcuts; only pursue if justified",
+      "Experiment ID": "ML-01",
+      "Metrics": "Incremental quality, generalization, training/inference cost",
+      "Question": "Do observed failures justify learned continuity or narrative metrics?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Existing scoped pipeline",
+      "Candidate methods": "Derived composition/representation and edge materializations; digest caching",
+      "Evaluation and controls": "Modify one source/recipe; compare against bounded full recompute; respect embedding hold",
+      "Experiment ID": "SYS-01",
+      "Metrics": "Reused vectors, changed rows, equality, elapsed time",
+      "Question": "Can research iterate without global rebuilds?",
+      "Status": "Planned"
+    },
+    {
+      "Baseline": "Native/window retrieval",
+      "Candidate methods": "Selected integrated intrinsic and comparative methods",
+      "Evaluation and controls": "Unannotated held-out sources; stratified agent review; known parallels only sanity controls; no hardcoded examples",
+      "Experiment ID": "EVAL-01",
+      "Metrics": "Precision, diversity, source-grounded alignment, differences, limitations and corpus coverage",
+      "Question": "Does the complete system discover useful unexpected parallels?",
+      "Status": "Planned"
+    }
+  ]
+}

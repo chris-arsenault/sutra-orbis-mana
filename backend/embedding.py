@@ -11,10 +11,12 @@ written to the `spend` table with its token count and cost.
 
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from itertools import groupby
 from threading import Lock
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import numpy as np
@@ -23,10 +25,9 @@ from .corpus import digest
 from .spans import parts, span_text
 
 # Edit to switch the space the pipeline builds. Everything embedded under other spaces stays cached.
-ACTIVE = "nomic-v1.5"
+ACTIVE = "qwen3-8b-1024"
 # Ceiling on recorded paid embedding per UTC day, in USD, whatever limit a command passes.
-DAILY_LIMIT = 15.0
-REGION = "us-east-1"
+DAILY_LIMIT = 5.0
 
 
 class SpendRefused(Exception):
@@ -98,65 +99,65 @@ class LocalTEI:
         return [np.asarray(v, dtype="<f4") for v in self.request("/embed", {"inputs": texts, "truncate": False})], None
 
 
-class BedrockCohere:
-    """A Cohere embedding model on Amazon Bedrock, billed per input token."""
+class OpenRouter:
+    """An embedding model through OpenRouter, billed per input token from prepaid credit.
 
-    batch = 96  # Cohere's limit on texts per request
+    Requests are restricted to HOSTS and to endpoints with zero data retention. The host is not
+    part of the descriptor: each serves the same published weights."""
+
+    URL = "https://openrouter.ai/api/v1/embeddings"
+    HOSTS = ["deepinfra", "nebius"]
+    batch = 64
     workers = 4
+    per_text = 0.0
 
-    def __init__(self, name, model_id, price, limit, dimensions, languages, per_text=0.0,
-                 input_type="clustering", output_dimension=False):
-        self.name, self.model_id, self.price, self.limit = name, model_id, price, limit
-        self.dimensions, self.languages, self.per_text = dimensions, tuple(languages), per_text
-        self.input_type, self.output_dimension = input_type, output_dimension
-        self._client = None
+    def __init__(self, name, model, price, limit, dimensions, languages):
+        self.name, self.model, self.price, self.limit = name, model, price, limit
+        self.dimensions, self.languages = dimensions, tuple(languages)
 
     def descriptor(self):
-        return {
-            "provider": "bedrock", "model_id": self.model_id, "input_type": self.input_type,
-            "embedding_type": "float", "dimensions": self.dimensions, "truncate": "NONE",
-        }
+        return {"provider": "openrouter", "model": self.model, "dimensions": self.dimensions, "instruction": None}
 
     def prepare(self, text):
         return text
 
     def too_long(self, text):
         # No tokenizer endpoint. Two UTF-8 bytes per token is a floor for these languages, so
-        # this splits early rather than late; truncate NONE rejects anything that still overflows.
+        # this splits early rather than late.
         return len(text.encode()) // 2 > self.limit
 
-    def client(self):
-        if self._client is None:
-            import boto3
-            from botocore.config import Config
-
-            self._client = boto3.client(
-                "bedrock-runtime", region_name=REGION,
-                config=Config(retries={"mode": "adaptive", "max_attempts": 12}, read_timeout=300),
-            )
-        return self._client
-
     def embed(self, texts):
-        body = {"texts": texts, "input_type": self.input_type, "embedding_types": ["float"], "truncate": "NONE"}
-        if self.output_dimension:
-            body["output_dimension"] = self.dimensions
-        response = self.client().invoke_model(
-            modelId=self.model_id, body=json.dumps(body), contentType="application/json", accept="application/json"
-        )
-        data = json.loads(response["body"].read())
-        tokens = response["ResponseMetadata"]["HTTPHeaders"].get("x-amzn-bedrock-input-token-count")
-        return [np.asarray(v, dtype="<f4") for v in data["embeddings"]["float"]], (int(tokens) if tokens else None)
+        key = os.environ.get("OPENROUTER_API_KEY")
+        if not key:
+            raise SpendRefused("OPENROUTER_API_KEY is not set. Run paid commands through with-cred --.")
+        body = {"model": self.model, "input": texts, "dimensions": self.dimensions,
+                "provider": {"only": self.HOSTS, "zdr": True}}
+        request = Request(self.URL, data=json.dumps(body).encode(),
+                          headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        for attempt in range(6):
+            try:
+                with urlopen(request, timeout=300) as response:
+                    data = json.load(response)
+                break
+            except HTTPError as error:
+                # Rate limits and host errors are retried; anything else is a real failure.
+                if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 5:
+                    raise
+                time.sleep(2 ** attempt)
+        rows = sorted(data["data"], key=lambda row: row["index"])
+        return [np.asarray(row["embedding"], dtype="<f4") for row in rows], data["usage"]["prompt_tokens"]
 
 
 SPACES = {
     s.name: s
     for s in (
         LocalTEI(),
-        # $0.12 per 1M input tokens and $0.02 per 1M embeddings, us-east-1 price list, 2026-12-04.
-        BedrockCohere("cohere-v4", "cohere.embed-v4:0", 0.12, 128_000, 1536, ("en",),
-                      per_text=0.02e-6, output_dimension=True),
-        # $0.10 per 1M input tokens; 512-token inputs.
-        BedrockCohere("cohere-multilingual-v3", "cohere.embed-multilingual-v3", 0.10, 512, 1024, ("en",)),
+        # $0.01 per 1M input tokens on OpenRouter, 2026-12-04; 32k-token context. Matryoshka
+        # dimensions: on `evaluate`, 1024 recovered within 0.03 of the full 4096 on every pair.
+        # Languages are those whose witnesses recover their English counterparts in `evaluate`
+        # (Pāli partially). Transliterated Akkadian did not; untested languages wait for a test.
+        OpenRouter("qwen3-8b-1024", "qwen/qwen3-embedding-8b", 0.01, 32_000, 1024,
+                   ("en", "ar", "hbo", "grc", "pli")),
     )
 }
 
