@@ -4,6 +4,7 @@ import json
 from contextlib import closing
 
 from .corpus import DATA, connect
+from .embedding import ACTIVE, DAILY_LIMIT, SPACES, SpendRefused
 from .pipeline import STAGES, Build, lineage
 from .sources import EDITIONS, SOURCES
 
@@ -17,14 +18,18 @@ def main():
     build.add_argument("--stage", action="append", default=[], choices=STAGES)
     build.add_argument("--force", action="store_true", help="Rerun the selected stages even when current")
     build.add_argument("--dry-run", action="store_true", help="Name each stale stage and why")
+    spend = "Dollar limit on paid embedding for this command; paid spaces refuse to run without it"
+    build.add_argument("--spend-limit", type=float, metavar="USD", help=spend)
     commands.add_parser("status", help="Same as build --dry-run")
     trace = commands.add_parser("lineage", help="Runs behind a passage, span or edition")
     trace.add_argument("entity")
     trace.add_argument("--json", action="store_true")
     serve_ = commands.add_parser("serve")
     serve_.add_argument("--port", type=int, default=8371)
-    evaluate_ = commands.add_parser("evaluate")
-    evaluate_.add_argument("--language-probe", action="store_true", help="Evaluate Pāli against English with the local embedder")
+    evaluate_ = commands.add_parser("evaluate", help="Cross-translation and cross-language recovery, and cost projection")
+    evaluate_.add_argument("--space", action="append", choices=sorted(SPACES), help="Spaces to test (default: the active one)")
+    evaluate_.add_argument("--spend-limit", type=float, metavar="USD", help=spend)
+    commands.add_parser("spend", help="Recorded paid embedding by day and space")
     commands.add_parser("verify")
     pair = commands.add_parser("compare", help="Compare two passages or spans and save the dated result")
     pair.add_argument("left")
@@ -41,62 +46,92 @@ def main():
         serve(args.port)
         return
     with closing(connect()) as db:
-        if args.command == "verify":
-            from .coverage import verify_library
+        try:
+            run(parser, args, db)
+        except SpendRefused as refused:
+            raise SystemExit(f"Refused: {refused}") from None
 
-            verify_library(db)
-        elif args.command == "evaluate":
-            from .evaluation import evaluate
 
-            evaluate(db, args.language_probe)
-        elif args.command in ("compare", "diff"):
-            from .comparisons import diff, saved_compare
-            from .embedding import Index
+def run(parser, args, db):
+    if args.command == "spend":
+        rows = db.execute(
+            "SELECT substr(at,1,10),space,sum(texts),sum(tokens),sum(usd) FROM spend GROUP BY 1,2 ORDER BY 1,2"
+        ).fetchall()
+        for day, space, texts, tokens, usd in rows:
+            print(f"{day} {space:24} {texts:>9,} texts {tokens:>12,} tokens  ${usd:.4f}")
+        print(f"daily limit ${DAILY_LIMIT:.2f}" if rows else "No paid embedding recorded.")
+    elif args.command == "verify":
+        from .coverage import verify_library
 
-            if args.command == "diff":
-                print(json.dumps(diff(db, args.before, args.after), ensure_ascii=False, indent=1))
-                return
-            result = saved_compare(db, Index(db), args.left, args.end, args.right)
-            run = result["run"]
-            print(f"run {run['run']} · {run['date']}")
-            for method, score in result["scores"].items():
-                print(f"  {method:9} {'—' if score is None else f'{score:.4f}'}")
-            print(f"  {len(result['pairs'])} ordered pairs")
-            if result["changes"]:
-                c = result["changes"]
-                print(f"changes since run {c['before']['run']} ({c['before']['date']}):")
-                for method, s in c["scores"].items():
-                    print(f"  {method:9} {s['before']} → {s['after']}")
-                for side, units in c["units"].items():
-                    if units["added"] or units["removed"]:
-                        print(f"  {side}: +{len(units['added'])} −{len(units['removed'])} units")
-                print(f"  pairs: +{len(c['pairs']['added'])} −{len(c['pairs']['removed'])}")
-        elif args.command == "lineage":
-            report = lineage(db, args.entity)
-            if args.json:
-                print(json.dumps(report, ensure_ascii=False, indent=1))
-            else:
-                print_lineage(report)
+        verify_library(db)
+    elif args.command == "evaluate":
+        from .evaluation import evaluate
+
+        evaluate(db, args.space or [ACTIVE], args.spend_limit)
+    elif args.command == "diff":
+        from .comparisons import diff
+
+        print(json.dumps(diff(db, args.before, args.after), ensure_ascii=False, indent=1))
+    elif args.command == "compare":
+        print_comparison(db, args)
+    elif args.command == "lineage":
+        report = lineage(db, args.entity)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=1))
         else:
-            dry = args.command == "status" or args.dry_run
-            selected = None
-            if args.command == "build" and (args.source or args.edition):
-                unknown = [e for e in args.edition if e not in EDITIONS]
-                if unknown:
-                    parser.error("unknown edition " + ", ".join(unknown))
-                selected = set(args.edition) | {e.id for s in args.source for e in SOURCES[s].EDITIONS}
-            stages = tuple(args.stage) if args.command == "build" and args.stage else STAGES
-            with (DATA / "build.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                result = Build(db, selected, stages, getattr(args, "force", False), dry).execute()
-            if dry:
-                for stage, scope, reason in result.plan:
-                    print(f"{stage:10} {scope:32} {reason}")
-                print(f"{len(result.plan)} stale" if result.plan else "Everything is current.")
-                for r in db.execute("SELECT id,stage,scope,started FROM runs WHERE finished IS NULL"):
-                    print(f"interrupted run {r[0]}: {r[1]} {r[2]} started {r[3]}; nothing was materialized")
-            if result.failed:
-                raise SystemExit("Inspect failed editions: " + ", ".join(sorted(result.failed)))
+            print_lineage(report)
+    else:
+        build_(parser, args, db)
+
+
+def build_(parser, args, db):
+    dry = args.command == "status" or args.dry_run
+    selected = None
+    if args.command == "build" and (args.source or args.edition):
+        unknown = [e for e in args.edition if e not in EDITIONS]
+        if unknown:
+            parser.error("unknown edition " + ", ".join(unknown))
+        selected = set(args.edition) | {e.id for s in args.source for e in SOURCES[s].EDITIONS}
+    stages = tuple(args.stage) if args.command == "build" and args.stage else STAGES
+    with (DATA / "build.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = Build(db, selected, stages, getattr(args, "force", False), dry,
+                       spend_limit=getattr(args, "spend_limit", None)).execute()
+    if dry:
+        for stage, scope, reason in result.plan:
+            print(f"{stage:10} {scope:32} {reason}")
+        print(f"{len(result.plan)} stale" if result.plan else "Everything is current.")
+        if result.paid["texts"]:
+            cost = result.budget.cost(result.space, result.paid["tokens"], result.paid["texts"])
+            print(f"Paid embedding on {result.space.name}: {result.paid['texts']:,} uncached texts, "
+                  f"about {result.paid['tokens']:,} tokens, up to ${cost:.2f}")
+        for r in db.execute("SELECT id,stage,scope,started FROM runs WHERE finished IS NULL"):
+            print(f"interrupted run {r[0]}: {r[1]} {r[2]} started {r[3]}; nothing was materialized")
+    elif result.budget.spent:
+        print(f"Paid embedding spent ${result.budget.spent:.4f} on {result.space.name}")
+    if result.failed:
+        raise SystemExit("Inspect failed editions: " + ", ".join(sorted(result.failed)))
+
+
+def print_comparison(db, args):
+    from .comparisons import saved_compare
+    from .embedding import Index
+
+    result = saved_compare(db, Index(db), args.left, args.end, args.right)
+    run_ = result["run"]
+    print(f"run {run_['run']} · {run_['date']}")
+    for method, score in result["scores"].items():
+        print(f"  {method:9} {'—' if score is None else f'{score:.4f}'}")
+    print(f"  {len(result['pairs'])} ordered pairs")
+    if result["changes"]:
+        c = result["changes"]
+        print(f"changes since run {c['before']['run']} ({c['before']['date']}):")
+        for method, s in c["scores"].items():
+            print(f"  {method:9} {s['before']} → {s['after']}")
+        for side, units in c["units"].items():
+            if units["added"] or units["removed"]:
+                print(f"  {side}: +{len(units['added'])} −{len(units['removed'])} units")
+        print(f"  pairs: +{len(c['pairs']['added'])} −{len(c['pairs']['removed'])}")
 
 
 def print_lineage(report):
@@ -109,7 +144,7 @@ def print_lineage(report):
         detail = {
             "extract": lambda: f"code {params.get('code', '')[:12]}",
             "spans": lambda: f"windows {params.get('windows')}",
-            "embed": lambda: f"model {params['space']['model_id']}@{params['space']['model_sha'][:8]} prefix {params['space']['prefix']!r}",
+            "embed": lambda: "space " + ", ".join(f"{k}={v}" for k, v in sorted(params["space"].items())),
             "neighbors": lambda: f"top {params.get('top')} in {params.get('rule')}",
         }.get(r["stage"], lambda: "")()
         print(f"  run {r['run']:>6} {r['stage']:10} {r['scope']:28} {r['started']} → {r['finished']}  {detail}")

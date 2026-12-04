@@ -2,7 +2,7 @@
 
 ## Constraints
 
-Keep the corpus, embedding requests, database and UI on the local research system. Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
+Keep the corpus, database and UI on the local research system. Embedding requests go to the local embedder or to the AWS account's Bedrock models. Paid embedding runs only with an explicit `--spend-limit` and is recorded in the `spend` table; do not raise `DAILY_LIMIT` or bypass the budget. Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
 
 ## Project
 
@@ -13,8 +13,8 @@ The application finds and presents computed comparisons between historical relig
 | `backend/sources/<source>.py`, `source.py`, `parsers/` | One file per upstream source: editions, pinned artifacts, extraction and cleaning rules, inventory, windows, alignment |
 | `backend/pipeline.py`, `corpus.py`, `coverage.py` | Staged builds scoped by source, edition and stage; run lineage; SQLite schema; verification |
 | `backend/spans.py` | Editorial boundaries, mechanical windows and range membership |
-| `backend/embedding.py`, `research.py`, `graph.py` | Versioned vectors, comparison methods and typed adjacency |
+| `backend/embedding.py`, `research.py`, `graph.py` | Embedding spaces and the paid-spend guard, cached vectors, comparison methods and typed adjacency |
 | `backend/server.py`, `frontend/src/` | Loopback API, local source artifacts and React research views |
-| `backend/evaluation.py` | Embedding-space controls: cross-translation reference recovery, original-language probe |
+| `backend/evaluation.py` | Embedding-space controls: same-reference recovery across translations and languages; corpus cost projection |
 
 The source edition owns reference numbering. Align editions only where their reference systems correspond. Structural, alignment and computed edges have distinct types. For commands, read the local setup and evaluation sections in [README.md](README.md).

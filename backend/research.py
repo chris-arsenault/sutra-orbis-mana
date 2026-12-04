@@ -41,7 +41,7 @@ def representations(index, rows, entity):
         units = np.stack([index.vectors[r["id"]] for r in rows])
     except KeyError as exc:
         raise ValueError(
-            "Semantic retrieval uses English editions. Browse aligned original texts in the graph."
+            "This edition is not in the semantic index. Browse aligned witnesses in the graph."
         ) from exc
     pooled = normalize(units.mean(axis=0))
     return (
@@ -95,14 +95,14 @@ def sequence_score(matrix):
     return float(previous[-1] / (n + m))
 
 
-def candidates(db, kind, filters, source):
+def candidates(db, index, kind, filters, source):
     if kind == "unit":
         table, fields, where = "units", "x.ref AS title", ""
     elif kind == "window":
         table, fields, where = "spans", "x.title", " AND x.kind=:kind"
     else:
         raise ValueError("Unknown result type.")
-    args = {"kind": kind}
+    args = {"kind": kind, "space": index.space}
     for field in ("tradition", "work", "language", "edition"):
         value = filters.get(field)
         column = "id" if field == "edition" else field
@@ -117,7 +117,8 @@ def candidates(db, kind, filters, source):
         args["work_src"] = source["work"]
     return db.execute(
         f"""SELECT x.id,x.edition_id,{fields},e.tradition,e.work,e.edition FROM {table} x
-        JOIN editions e ON e.id=x.edition_id WHERE e.language='en' {where} ORDER BY x.id""",
+        JOIN editions e ON e.id=x.edition_id
+        WHERE e.id IN (SELECT DISTINCT edition_id FROM inputs WHERE space=:space) {where} ORDER BY x.id""",
         args,
     )
 
@@ -165,7 +166,7 @@ def ranked_batches(db, index, entity, original, left, kind, method, filters, sou
     best = []
     def order(hit):
         return -hit["score"],hit["id"]
-    for batch in batched(candidates(db, kind, filters, source), 256):
+    for batch in batched(candidates(db, index, kind, filters, source), 256):
         grouped = defaultdict(list)
         for item in batch:
             key = item["id"]

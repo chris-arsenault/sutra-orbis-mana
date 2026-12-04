@@ -26,7 +26,7 @@ Each upstream source has one file in `backend/sources/`. It declares the source'
 | --- | --- | --- |
 | `extract` | edition | edition record, native units, locators, inventory |
 | `spans` | edition | windows and their member units |
-| `embed` | English edition | embedding inputs; vectors are cached by input digest |
+| `embed` | edition in the active space's languages | embedding inputs; vectors are cached by space and input digest |
 | `index` | corpus | the active embedding space |
 | `structure` | edition | containment, reading order and membership edges |
 | `align` | witness group | aligned-reference edges |
@@ -70,7 +70,9 @@ The source files pin repository commits or source checksums. Adapters retain ord
 
 Windows are mechanical search candidates: consecutive native units within one source section. Each source file sets their size and stride, by default six units advancing by three. Their boundaries are hypotheses. A comparison can also use any contiguous range of native units. Edition and passage links lead back to the underlying evidence.
 
-Semantic retrieval uses the English Nomic v1.5 model with the same clustering prefix on both sides. SQLite stores normalized vectors, model revision, prefix, input hashes and character offsets. Oversized inputs retain traceable parts. Similarity search scans eligible vectors locally. The comparison methods use different evidence:
+Semantic retrieval uses one embedding space at a time: a model under fixed input settings, defined in `backend/embedding.py`, which also names the active space and the languages it embeds. The default is the local English Nomic v1.5 model with the same clustering prefix on both sides; Cohere models on Amazon Bedrock are defined beside it. Every space's vectors stay cached, so switching back costs nothing. SQLite stores normalized vectors, the space descriptor, input hashes and character offsets.
+
+Bedrock spaces are paid per token. A command that would call one refuses to run without `--spend-limit USD`, stops before it would exceed that limit or the daily limit in `backend/embedding.py`, and records every call's tokens and cost in the `spend` table. `build --dry-run` estimates the cost of the uncached texts, and `spend` lists recorded spending by day. In this environment, run paid commands through `with-cred --` for AWS credentials; elsewhere, use the standard AWS credential chain. Oversized inputs retain traceable parts. Similarity search scans eligible vectors locally. The comparison methods use different evidence:
 
 | Method | Interpretation |
 | --- | --- |
@@ -86,6 +88,6 @@ The graph indexes directed edges in both directions in SQLite. It stores source 
 
 Scores express resemblance under the displayed method. Establishing historical influence, a theological contradiction or a common source requires independent evidence. Missing manuscript material, a translator’s vocabulary, window boundaries and the composition of the candidate set can all change a ranking. Two translations of the same target can occupy two result positions.
 
-Run `make evaluate` to measure how well the embedding space recovers the same native reference across two translations of one work (Pickthall and Rodwell's Qur'an, JPS and Challoner Genesis). Run `.venv/bin/python -m backend evaluate --language-probe` to repeat the Pāli-to-English comparison against the live embedder. These are controls on the embedding space, not research findings. Original-language reading and edition alignment remain available even where semantic quality is unestablished.
+Run `make evaluate` to measure how well the active space recovers the same native reference across two editions of one work: English translations of the Qur'an and Genesis, and Arabic, Hebrew, Greek, Pāli and Akkadian witnesses against English. `.venv/bin/python -m backend evaluate --space cohere-v4 --space nomic-v1.5 --spend-limit 0.5` compares spaces on the same sample and projects the cost of embedding the corpus in each paid space from measured tokens per character. These are controls on the embedding space, not research findings. Original-language reading and edition alignment remain available even where semantic quality is unestablished.
 
 Run `make check` for backend regression tests, frontend lint, TypeScript and a production frontend build. After `make build`, run `make verify` to reconcile the local editions and reference inventories against the acquired artifacts, the current source files, the semantic index, window contiguity, graph endpoints and the lineage records.

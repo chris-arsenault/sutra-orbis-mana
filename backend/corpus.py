@@ -61,6 +61,8 @@ CREATE INDEX IF NOT EXISTS incoming ON edges(dst,kind);
 CREATE INDEX IF NOT EXISTS edges_by_scope ON edges(stage,scope);
 CREATE TABLE IF NOT EXISTS comparisons(run INTEGER PRIMARY KEY REFERENCES runs, left_id TEXT NOT NULL,
  left_end TEXT, right_id TEXT NOT NULL, scores TEXT NOT NULL, pairs TEXT NOT NULL, members TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS spend(at TEXT NOT NULL, space TEXT NOT NULL, language TEXT, texts INTEGER NOT NULL,
+ chars INTEGER NOT NULL, tokens INTEGER NOT NULL, usd REAL NOT NULL, purpose TEXT NOT NULL);
 """
 
 

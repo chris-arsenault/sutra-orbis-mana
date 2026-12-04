@@ -137,7 +137,7 @@ function Matches({
             </ol>
             {!hits.length && (
               <p className="empty-state">
-                No indexed matches in this scope. Widen the filters or use an English target
+                No indexed matches in this scope. Widen the filters or choose an indexed target
                 edition.
               </p>
             )}

@@ -3,7 +3,8 @@
 Stages and their scopes:
   extract    edition   pinned artifact + source file  -> edition record, units, locators, inventory
   spans      edition   units + window rule -> windows and their members
-  embed      edition   English units and windows -> embedding inputs (vectors cached by input digest)
+  embed      edition   units and windows in the active space's languages -> embedding inputs
+                       (vectors cached by input digest; paid spaces spend under a Budget)
   index      corpus    activates the embedding space over every embedded edition
   structure  edition   containment, order and membership edges
   align      group     aligned-witness edges for editions sharing a native reference system
@@ -24,7 +25,7 @@ from datetime import datetime, timezone
 
 from . import graph
 from .corpus import artifact_path, digest, download
-from .embedding import RECIPE, Index, embed_edition, model
+from .embedding import Budget, Index, active, edition_inputs, embed_missing, estimate, recipe, space_key
 from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, windows
 from .spans import edition_spans
 
@@ -54,8 +55,12 @@ def native_rows(edition, raw):
 
 
 class Build:
-    def __init__(self, db, editions=None, stages=STAGES, force=False, dry_run=False, log=print):
+    def __init__(self, db, editions=None, stages=STAGES, force=False, dry_run=False, log=print,
+                 spend_limit=None, space=None):
         self.db = db
+        self.space = space or active()
+        self.budget = Budget(db, spend_limit)
+        self.paid = {"tokens": 0, "texts": 0}
         self.selected = sorted(editions) if editions is not None else sorted(EDITIONS)
         self.stages = stages
         self.force = force
@@ -67,7 +72,7 @@ class Build:
         self.pending = set()
         self.failed = {}
         self.plan = []
-        self._model = None
+        self._key = None
 
     # -- bookkeeping ------------------------------------------------------------------------
 
@@ -132,10 +137,13 @@ class Build:
             changed += [f"input {k}" for k in keys[:5]] + ([f"{len(keys) - 5} more inputs"] if len(keys) > 5 else [])
         return "changed: " + ", ".join(changed) if changed else "fingerprint changed"
 
-    def embedder(self):
-        if self._model is None:
-            self._model = model()
-        return self._model
+    def key(self):
+        if self._key is None:
+            self._key = space_key(self.space)
+        return self._key
+
+    def embeds(self, edition):
+        return EDITIONS[edition].language in self.space.languages
 
     # -- stages ------------------------------------------------------------------------------
 
@@ -211,37 +219,44 @@ class Build:
         )
 
     def embed(self, edition):
-        if EDITIONS[edition].language != "en" or "embed" not in self.stages:
+        if not self.embeds(edition) or "embed" not in self.stages:
             return False
-        info, space = self.embedder()
+        key = self.key()
         inputs = {"units": self.output("extract", edition), "spans": self.output("spans", edition)}
 
         def work(run):
-            rows = embed_edition(self.db, edition, info, space)
-            self.db.execute("DELETE FROM inputs WHERE space=? AND edition_id=?", (space, edition))
+            rows, missing = edition_inputs(self.db, edition, self.space, key)
+            embed_missing(self.db, self.space, key, missing, self.budget, EDITIONS[edition].language, f"embed {edition}")
+            self.db.execute("DELETE FROM inputs WHERE space=? AND edition_id=?", (key, edition))
             self.db.executemany(
                 "INSERT INTO inputs VALUES(?,?,?,?,?,?,?,?)",
-                ((space, entity, part, lo, hi, key, edition, run) for entity, part, lo, hi, key in rows),
+                ((key, entity, part, lo, hi, h, edition, run) for entity, part, lo, hi, h in rows),
             )
-            return fingerprint(rows), {"inputs": len(rows)}
+            return fingerprint(rows), {"inputs": len(rows), "embedded": len(missing)}
 
-        return self.run(
-            "embed", edition, {"space": json.loads(space), "recipe": RECIPE}, inputs, work,
+        ran = self.run(
+            "embed", edition, {"space": json.loads(key), "recipe": recipe(self.space)}, inputs, work,
             upstream=[("extract", edition), ("spans", edition)],
         )
+        if ran and self.dry_run and self.space.price and self.output("spans", edition):
+            # Uncached texts this edition would send to the paid model, as of the current spans.
+            _, missing = edition_inputs(self.db, edition, self.space, key)
+            self.paid["tokens"] += sum(estimate(t) for t in missing.values())
+            self.paid["texts"] += len(missing)
+        return ran
 
     def embedded(self):
         """Indexed editions with what neighbor eligibility depends on: vectors, work, tradition."""
         return {
             e: fingerprint(self.output("embed", e), EDITIONS[e].work, EDITIONS[e].tradition)
             for e in sorted(EDITIONS)
-            if EDITIONS[e].language == "en" and self.output("embed", e)
+            if self.embeds(e) and self.output("embed", e)
         }
 
     def index(self):
         if "index" not in self.stages:
             return False
-        _, space = self.embedder()
+        space = self.key()
         inputs = self.embedded()
 
         def work(run):
@@ -290,9 +305,8 @@ class Build:
     def neighbors(self, kind):
         if "neighbors" not in self.stages:
             return False
-        _, space = self.embedder()
         inputs = self.embedded()
-        params = {"top": graph.NEIGHBORS, "space": json.loads(space), "rule": "other tradition, other work",
+        params = {"top": graph.NEIGHBORS, "space": json.loads(self.key()), "rule": "other tradition, other work",
                   "scoring": "float32 candidates, float64 rescoring, 9 decimals"}
         current = self.materialized.get(("neighbors", kind))
         before = None

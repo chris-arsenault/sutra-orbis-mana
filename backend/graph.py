@@ -50,14 +50,14 @@ def candidates(db, index, kind):
     """Indexed entities of one kind with their edition, work and tradition."""
     if kind == "unit":
         rows = db.execute("""SELECT u.id,e.id AS edition,e.work,e.tradition FROM units u
-            JOIN editions e ON e.id=u.edition_id WHERE e.language='en' ORDER BY u.edition_id,u.pos""")
+            JOIN editions e ON e.id=u.edition_id ORDER BY u.edition_id,u.pos""")
     else:
         rows = db.execute(
             """SELECT s.id,e.id AS edition,e.work,e.tradition FROM spans s
-            JOIN editions e ON e.id=s.edition_id WHERE s.kind=? AND e.language='en' ORDER BY s.id""",
+            JOIN editions e ON e.id=s.edition_id WHERE s.kind=? ORDER BY s.id""",
             (kind,),
         )
-    return [tuple(r) for r in rows if r[0] in index.vectors]
+    return [tuple(r) for r in rows if r[1] in index.editions and r[0] in index.vectors]
 
 
 class Space:

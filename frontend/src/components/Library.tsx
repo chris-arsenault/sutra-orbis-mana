@@ -62,7 +62,7 @@ export function Library({ catalog, open }: { catalog: Catalog; open: Open }) {
                 ? "Source inventory pending"
                 : `${e.total.toLocaleString()} of ${e.expected.toLocaleString()} source references`}{" "}
               · {e.facsimile ? "Digitization order" : e.total - e.readable + " blank"} ·{" "}
-              {e.language === "en"
+              {e.indexed > 0
                 ? `${e.indexed.toLocaleString()} indexed for similarity`
                 : "Literal search"}{" "}
               · {e.status}

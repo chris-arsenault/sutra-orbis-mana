@@ -5,6 +5,7 @@ from collections import Counter
 from itertools import groupby
 
 from .corpus import ROOT, artifact_path, digest
+from .embedding import active
 from .pipeline import Build, native_rows
 from .sources import EDITIONS, SOURCE_OF, SOURCES
 
@@ -17,6 +18,7 @@ def verify_library(db):
     indexed = {r[0] for r in db.execute("SELECT entity FROM inputs WHERE space=? AND part=0", (space[0],))}
     embedded = {r[0] for r in db.execute("SELECT scope FROM materializations WHERE stage='embed'")}
     awaiting = []
+    languages = active().languages
     totals, families = Counter(), set()
     for e in sorted(EDITIONS.values(), key=lambda e: (e.tradition, e.work, e.id)):
         module = SOURCES[SOURCE_OF[e.id]]
@@ -47,9 +49,9 @@ def verify_library(db):
             problems.append(f"{e.id}: catalog inventory differs from its local source")
         if readable or (getattr(module, "FACSIMILE", False) and stored):
             families.add((e.tradition, e.family))
-        if e.language == "en" and e.id not in embedded:
+        if e.language in languages and e.id not in embedded:
             awaiting.append(e.id)
-        elif e.language == "en":
+        elif e.language in languages:
             for _, ref, text in stored:
                 if (f"{e.id}/{ref}" in indexed) != bool(text.strip()):
                     problems.append(f"{e.id}/{ref}: semantic index disagrees with source coverage")
@@ -96,7 +98,7 @@ def verify_library(db):
     problems += [f"stale {stage} {scope}: {reason}" for stage, scope, reason in stale if (stage, scope, reason) not in pending]
     print(f"{sum(totals.values()):,} readable native records across {len(totals)} traditions")
     if awaiting:
-        print(f"{len(awaiting)} English editions await embedding; their index coverage is not checked")
+        print(f"{len(awaiting)} editions in {active().name}'s languages await embedding; their index coverage is not checked")
     if problems:
         print(f"{len(problems)} problems:")
         for p in problems[:200]:

@@ -59,7 +59,7 @@ export function ComparePanel({
           </div>
           {Object.keys(data.scores).length === 0 ? (
             <p>
-              Semantic scoring requires English text on both sides. The edition references remain
+              Semantic scoring needs both sides in the semantic index. The edition references remain
               available for comparison.
             </p>
           ) : (

@@ -8,7 +8,7 @@ import numpy as np
 
 from . import corpus, graph
 from .comparisons import saved_compare
-from .embedding import slices
+from .embedding import Budget, LocalTEI, SpendRefused, embed_missing, slices
 from .sources import ebl
 from .pipeline import Build, lineage
 from .research import batch_scores, metrics, ordered_pairs, sequence_score
@@ -112,7 +112,7 @@ class PipelineTests(unittest.TestCase):
             return dict(zip(keys, v / np.linalg.norm(v, axis=1, keepdims=True)))
 
         units = [r[0] for r in self.db.execute("SELECT id FROM units")]
-        index = SimpleNamespace(vectors=vectors(units), space="test")
+        index = SimpleNamespace(vectors=vectors(units), space="test", editions={e for e, _, _ in editions})
         # Exact duplicates exercise tie-breaking.
         index.vectors["d/1"] = index.vectors["c/1"]
         index.vectors["d/2"] = index.vectors["c/1"]
@@ -197,7 +197,7 @@ class NeighborStageTests(unittest.TestCase):
                 db.execute("INSERT INTO materializations VALUES('embed',?,?,'f',?)", (e, run, e))
 
         def build():
-            with patch.object(Build, "embedder", return_value=(None, space)):
+            with patch.object(Build, "key", return_value=space):
                 Build(db, set(), ("index", "neighbors"), log=lambda _: None).execute()
             return db.execute("SELECT max(c) FROM (SELECT count(*) c FROM edges WHERE kind='semantic neighbor' GROUP BY src)").fetchone()[0]
 
@@ -206,14 +206,53 @@ class NeighborStageTests(unittest.TestCase):
             self.assertEqual(build(), 2, "stored neighbors from other parameters are not patched")
 
 
+class SpendTests(unittest.TestCase):
+    def setUp(self):
+        self.db = corpus.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.calls = []
+
+        def embed(texts):
+            self.calls.append(texts)
+            return [np.ones(4, dtype="<f4") for _ in texts], 10 * len(texts)
+
+        # $1,000 per 1M tokens, so ten-token texts cost a cent each.
+        self.space = SimpleNamespace(name="paid", price=1000.0, per_text=0.0, dimensions=4, batch=2, workers=1,
+                                     embed=embed)
+        self.missing = {f"h{n}": "x" * 30 for n in range(6)}
+
+    def embed(self, limit):
+        embed_missing(self.db, self.space, "paid-key", self.missing, Budget(self.db, limit), "en", "test")
+
+    def test_paid_embedding_needs_a_limit_and_calls_nothing_without_one(self):
+        with self.assertRaisesRegex(SpendRefused, "--spend-limit"):
+            self.embed(None)
+        self.assertEqual(self.calls, [])
+
+    def test_a_job_over_the_limit_is_refused_before_any_call(self):
+        with self.assertRaisesRegex(SpendRefused, "limit"):
+            self.embed(0.01)
+        self.assertEqual(self.calls, [])
+
+    def test_spend_is_recorded_from_reported_tokens_and_counts_toward_the_daily_limit(self):
+        self.embed(1.0)
+        self.assertEqual(sum(len(c) for c in self.calls), 6)
+        tokens, usd = self.db.execute("SELECT sum(tokens),sum(usd) FROM spend").fetchone()
+        self.assertEqual(tokens, 60)
+        self.assertAlmostEqual(usd, 0.06)
+        self.db.execute("INSERT INTO spend VALUES(datetime('now'),'paid','en',1,1,1,15.0,'earlier')")
+        with self.assertRaisesRegex(SpendRefused, "daily limit"):
+            Budget(self.db, 100.0).allow(self.space, 100, 1, "more")
+
+
 class RetrievalTests(unittest.TestCase):
     def test_oversized_unicode_unit_reconstructs_from_half_open_offsets(self):
         text = "A𐀀 word " * 60
-        with patch(
-            "backend.embedding.request",
-            side_effect=lambda path, payload: [list(payload["inputs"])],
-        ):
-            chunks = list(slices(text, 64))
+        space = LocalTEI("http://unused")
+        space._info = {"max_input_length": 64}
+        # One token per character.
+        with patch.object(space, "request", side_effect=lambda path, payload: [list(payload["inputs"])]):
+            chunks = list(slices(space, text))
         self.assertGreater(len(chunks), 1)
         self.assertEqual("".join(text[a:b] for a, b in chunks), text)
         self.assertEqual([b for _, b in chunks[:-1]], [a for a, _ in chunks[1:]])
