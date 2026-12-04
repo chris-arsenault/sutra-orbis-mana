@@ -155,7 +155,7 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 | SYS-01 | Source-scoped iteration and cache reuse | `smoke`; stage reuse and pruning in `backend/test_discovery.py` |
 | EVAL-01 | End-to-end discovery quality | `evaluate` (evaluation role) |
 
-Speaker and connective signals are not extracted yet. REP-03, REP-04, DIFF-01 and the model-adjudicated part of SEG-03 need a text-generation or entailment model reading source passages. The project sends corpus text out only for embedding, so these wait for a decision on such a model. ML-01 starts only when measured failures justify training.
+Speaker and connective signals, REP-03, REP-04, DIFF-01 and model-adjudicated boundaries have no modules yet. ML-01 starts only when measured failures justify training.
 
 ## 10. Delivery and acceptance
 
