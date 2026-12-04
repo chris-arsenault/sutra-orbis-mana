@@ -23,13 +23,31 @@ from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+import hashlib
+from collections import OrderedDict
+from pathlib import Path
+
 from . import graph
 from .corpus import artifact_path, digest, download
-from .embedding import Budget, Index, active, edition_inputs, embed_missing, estimate, recipe, space_key
+from .discovery import recipe as discovery
+from .discovery.sequence import build as build_sequence
+from .embedding import (Budget, Index, active, edition_inputs, edition_vectors, embed_missing, estimate, recipe,
+                        space_key)
+from .recording import Recorder, discard, outputs
 from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, windows
 from .spans import edition_spans
 
-STAGES = ("extract", "spans", "embed", "index", "structure", "align", "neighbors")
+STAGES = ("extract", "spans", "embed", "index", "structure", "align", "neighbors", "compose", "parallels")
+PARALLEL = "computed parallel"
+
+
+def discovery_digest():
+    """sha256 over the discovery methods and the recording contract the compose and parallels stages run."""
+    here = Path(__file__).parent
+    h = hashlib.sha256()
+    for path in sorted([*(here / "discovery").glob("*.py"), here / "recording.py", here / "research.py"]):
+        h.update(path.name.encode() + b"\0" + path.read_bytes())
+    return h.hexdigest()
 KINDS = ("unit", "window")
 
 
@@ -73,6 +91,7 @@ class Build:
         self.failed = {}
         self.plan = []
         self._key = None
+        self._sequences, self._index_of, self._positions = OrderedDict(), {}, {}
 
     # -- bookkeeping ------------------------------------------------------------------------
 
@@ -339,6 +358,120 @@ class Build:
             "neighbors", kind, params, inputs, build, [("index", "corpus")] + [("embed", e) for e in EDITIONS],
         )
 
+    def sequence(self, edition):
+        """An embedded edition as a discovery sequence; its vectors come from the cache."""
+        if edition not in self._sequences:
+            if len(self._sequences) >= 6:
+                self._sequences.popitem(last=False)
+            units = [dict(r) for r in self.db.execute(
+                "SELECT id,pos,section,text FROM units WHERE edition_id=? ORDER BY pos", (edition,))]
+            vectors = edition_vectors(self.db, self.space, edition, self.budget, f"discovery {edition}")
+            self._sequences[edition] = build_sequence(edition, units, vectors)
+        self._sequences.move_to_end(edition)
+        return self._sequences[edition]
+
+    def replace(self, stage, scope, work):
+        """Wrap a recorder-writing stage: the scope's previous run's outputs and edges go, the new
+        run's are written and digested."""
+        def run_(run):
+            current = self.materialized.get((stage, scope))
+            if current:
+                discard(self.db, current["run"])
+            self.db.execute("DELETE FROM edges WHERE stage=? AND scope=?", (stage, scope))
+            stats = work(Recorder(self.db, run))
+            recorded = outputs(self.db, run)
+            return fingerprint(recorded), {**stats, **{t: len(r) for t, r in recorded.items() if r}}
+        return run_
+
+    def compose(self, edition, embedded):
+        """Segments, hierarchy and resumption candidates of one embedded edition."""
+        if edition not in embedded:
+            return False
+        params = {"segment": discovery.SEGMENT, "compose": discovery.COMPOSE, "resume": discovery.RESUME,
+                  "code": discovery_digest()}
+
+        def work(recorder):
+            seq = self.sequence(edition)
+            result = discovery.intrinsic(seq)
+            discovery.record_intrinsic(recorder, seq, result, discovery.SEGMENT["method"])
+            return {"units": len(seq), "segments": len(result.segments), "top nodes": len(result.tops),
+                    "resumptions": len(result.resumptions)}
+
+        return self.run("compose", edition, params, {"units": self.output("extract", edition), "vectors": embedded[edition]},
+                        self.replace("compose", edition, work), upstream=[("extract", edition), ("embed", edition)])
+
+    def anchor_pairs(self):
+        """Neighbor edges between units and windows of two editions, grouped by edition pair, as
+        (left entity, right entity, score) with the pair's editions in sorted order."""
+        rows = self.db.execute("""SELECT e.src,e.dst,e.score,coalesce(us.edition_id,ss.edition_id),
+            coalesce(ud.edition_id,sd.edition_id) FROM edges e
+            LEFT JOIN units us ON us.id=e.src LEFT JOIN spans ss ON ss.id=e.src
+            LEFT JOIN units ud ON ud.id=e.dst LEFT JOIN spans sd ON sd.id=e.dst
+            WHERE e.stage='neighbors'""")
+        pairs = defaultdict(list)
+        for src, dst, score, a, b in rows:
+            if a and b and a != b:
+                pairs[(a, b) if a < b else (b, a)].append((src, dst, score) if a < b else (dst, src, score))
+        return pairs
+
+    def points(self, seq, entity):
+        """A unit's index in its sequence, or the middle unit of a window."""
+        if entity.startswith("window/") and entity not in self._index_of:
+            members = [r[0] for r in self.db.execute("SELECT unit FROM members WHERE span=? ORDER BY pos", (entity,))]
+            self._index_of[entity] = members[len(members) // 2] if members else entity
+        unit = self._index_of.get(entity, entity)
+        position = self._positions.setdefault(seq.edition, {u: i for i, u in enumerate(seq.units)})
+        return position.get(unit)
+
+    def parallels(self, embedded):
+        """Calibrated local alignments between editions whose units are each other's neighbors."""
+        if "parallels" not in self.stages:
+            return False
+        if self.dry_run and self.upstream_pending(("neighbors", "unit"), ("neighbors", "window")):
+            self.plan.append(("parallels", "pairs", "upstream will rerun"))
+            return True
+        params = {"align": discovery.ALIGN, "code": discovery_digest()}
+        candidates = {
+            pair: sorted(anchors) for pair, anchors in self.anchor_pairs().items()
+            if len(anchors) >= discovery.ALIGN["min_anchors"] and all(e in embedded for e in pair)
+        }
+        scopes = {f"{a}~{b}": (a, b) for a, b in candidates}
+        gone = [s for (stage, s) in self.materialized if stage == "parallels" and s not in scopes]
+        if gone and not self.dry_run:
+            with self.db:
+                for scope in gone:
+                    discard(self.db, self.materialized[("parallels", scope)]["run"])
+                    self.db.execute("DELETE FROM edges WHERE stage='parallels' AND scope=?", (scope,))
+                    self.db.execute("DELETE FROM materializations WHERE stage='parallels' AND scope=?", (scope,))
+                    del self.materialized[("parallels", scope)]
+        self.plan += [("prune", f"parallels {s}", "the pair no longer has enough anchors") for s in gone]
+        ran = False
+        for scope, (a, b) in sorted(scopes.items()):
+            anchors = candidates[(a, b)]
+
+            def work(recorder, a=a, b=b, anchors=anchors, scope=scope):
+                left, right = self.sequence(a), self.sequence(b)
+                points = [(i, j, s) for i, j, s in ((self.points(left, x), self.points(right, y), s) for x, y, s in anchors)
+                          if i is not None and j is not None]
+                found = discovery.comparative(left, right, points)
+                edges = []
+                for f in found:
+                    aid, lc, rc = discovery.record_alignment(recorder, left, right, f, "smith-waterman")
+                    if f["discovery"]:
+                        evidence = {"run": recorder.run, "alignment": aid, "raw": round(f["score"], 4),
+                                    "pairs": len(f["pairs"]), "left_coverage": round(f["left_coverage"], 4),
+                                    "right_coverage": round(f["right_coverage"], 4), "p": f["p"]}
+                        edges.append((recorder.key(lc), recorder.key(rc), PARALLEL, json.dumps(evidence),
+                                      round(f["normalized"], 6), "smith-waterman", "parallels", scope, recorder.run))
+                self.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?)", edges)
+                return {"anchors": len(points), "alignments": len(found), "discoveries": len(edges)}
+
+            ran |= self.run("parallels", scope, params,
+                            {"left": embedded[a], "right": embedded[b], "anchors": fingerprint(anchors)},
+                            self.replace("parallels", scope, work),
+                            upstream=[("neighbors", "unit"), ("neighbors", "window"), ("embed", a), ("embed", b)])
+        return ran
+
     # -- orchestration -----------------------------------------------------------------------
 
     def prune(self):
@@ -355,8 +488,12 @@ class Build:
                     self.db.execute("DELETE FROM editions WHERE id=?", (e,))
                     self.db.execute("DELETE FROM inputs WHERE edition_id=?", (e,))
                     self.db.execute("DELETE FROM edges WHERE stage='structure' AND scope=?", (e,))
+                    compose = self.materialized.get(("compose", e))
+                    if compose:
+                        discard(self.db, compose["run"])
                     self.db.execute(
-                        "DELETE FROM materializations WHERE scope=? AND stage IN ('extract','spans','embed','structure')", (e,)
+                        "DELETE FROM materializations WHERE scope=? AND stage IN ('extract','spans','embed','structure','compose')",
+                        (e,),
                     )
                 for stage, scope in orphans:
                     self.db.execute("DELETE FROM edges WHERE stage=? AND scope=?", (stage, scope))
@@ -389,6 +526,12 @@ class Build:
                 self.align(key, members)
         for kind in KINDS:
             self.neighbors(kind)
+        if {"compose", "parallels"} & set(self.stages):
+            embedded = self.embedded()
+            for e in ready:
+                if "compose" in self.stages:
+                    self.compose(e, embedded)
+            self.parallels(embedded)
         return self
 
 
@@ -409,7 +552,12 @@ def lineage(db, entity):
     result = {"entity": entity, "runs": []}
     unit = db.execute("SELECT * FROM units WHERE id=?", (entity,)).fetchone()
     span = db.execute("SELECT * FROM spans WHERE id=?", (entity,)).fetchone()
-    edition_id = (unit or span or {"edition_id": entity.removeprefix("edition/")})["edition_id"]
+    computed = None
+    if entity.startswith("composition/"):
+        from .compositions import locate
+
+        computed = locate(db, entity)
+    edition_id = (unit or span or {"edition_id": computed[2] if computed else entity.removeprefix("edition/")})["edition_id"]
     edition = db.execute("SELECT * FROM editions WHERE id=?", (edition_id,)).fetchone()
     if not edition:
         raise KeyError(f"Unknown passage, span or edition: {entity}")
@@ -420,7 +568,9 @@ def lineage(db, entity):
         runs.append(unit["run"])
     if span:
         runs += [edition["run"], span["run"]]
-    if not unit and not span:
+    if computed:
+        runs += [edition["run"], computed[0]]
+    elif not unit and not span:
         runs += [r[0] for r in db.execute("SELECT run FROM materializations WHERE scope=?", (edition_id,))]
     space = db.execute("SELECT value FROM settings WHERE key='space'").fetchone()
     runs += [r[0] for r in db.execute(

@@ -121,25 +121,27 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 
 ### Experiment registry coverage
 
-| ID | Investigation |
-| --- | --- |
-| SEG-01 | Multiscale semantic change points |
-| SEG-02 | Distributional versus centroid context |
-| SEG-03 | Automatically extracted continuity signals |
-| COMP-01 | Ordered hierarchical composition |
-| COMP-02 | Discontinuous resumption |
-| REP-01 | Direct versus pooled span embeddings |
-| ALIGN-01 | Independent cross-text discovery |
-| ALIGN-02 | Sequence matching versus topical similarity |
-| REP-02 | Distributional matching |
-| REP-03 | Source-grounded abstraction |
-| REP-04 | Relational representations |
-| DIFF-01 | Contrast independent of cosine |
-| RANK-01 | Calibration and boilerplate suppression |
-| RANK-02 | Multi-view retrieval and reranking |
-| ML-01 | Learned methods justified by observed failures |
-| SYS-01 | Source-scoped iteration and cache reuse |
-| EVAL-01 | End-to-end discovery quality |
+| ID | Investigation | Module in `backend/experiments/` |
+| --- | --- | --- |
+| SEG-01 | Multiscale semantic change points | `segment` |
+| SEG-02 | Distributional versus centroid context | `segment_distributional` |
+| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token persistence, source divisions as a prior) |
+| COMP-01 | Ordered hierarchical composition | `compose` |
+| COMP-02 | Discontinuous resumption | `resume` |
+| REP-01 | Direct versus pooled span embeddings | `views` (direct embedding with `direct_space`) |
+| ALIGN-01 | Independent cross-text discovery | `align` (pruning recall with `exhaustive_k`) |
+| ALIGN-02 | Sequence matching versus topical similarity | `order` |
+| REP-02 | Distributional matching | `views` (coverage and transport views) |
+| REP-03 | Source-grounded abstraction | — |
+| REP-04 | Relational representations | — |
+| DIFF-01 | Contrast independent of cosine | — |
+| RANK-01 | Calibration and boilerplate suppression | `calibrate` |
+| RANK-02 | Multi-view retrieval and reranking | `rank` |
+| ML-01 | Learned methods justified by observed failures | — |
+| SYS-01 | Source-scoped iteration and cache reuse | `smoke`; stage reuse and pruning in `backend/test_discovery.py` |
+| EVAL-01 | End-to-end discovery quality | `evaluate` (evaluation role) |
+
+REP-03, REP-04, DIFF-01 and the model-adjudicated part of SEG-03 need a text-generation or entailment model reading source passages. The project sends corpus text out only for embedding, so these wait for a decision on such a model. ML-01 starts only when measured failures justify training.
 
 ## 10. Delivery and acceptance
 

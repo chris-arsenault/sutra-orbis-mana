@@ -10,6 +10,7 @@ import {
 import { ComparePanel, TextColumn } from "./Comparison";
 import { Relations } from "./Relations";
 import { ChooseComparison } from "./ChooseComparison";
+import { CompositionPanel, Containing } from "./Compositions";
 import { Select, Resource, ViewHeader } from "./SharedUI";
 
 const methods: [string, string][] = [
@@ -169,10 +170,14 @@ export function Inspector({
     <Resource query={query}>
       {(s) => (
         <>
-          <ViewHeader title={s.span?.title ?? s.edition.work} detail={s.span?.kind ?? "Passage"} />
+          <ViewHeader
+            title={s.span?.title ?? s.edition.work}
+            detail={s.composition ? "Computed composition" : (s.span?.kind ?? "Passage")}
+          />
           <div className="tabs">
             {Object.entries({
               text: "Source text",
+              computed: s.composition ? "How it was computed" : "Computed compositions",
               matches: "Related texts",
               graph: "Graph",
               ...(other ? { compare: "Comparison" } : {}),
@@ -182,25 +187,57 @@ export function Inspector({
               </button>
             ))}
           </div>
-          {tab === "text" && (
-            <>
-              <TextColumn s={s} open={open} />
-              <button
-                className="primary"
-                onClick={() => open("edition/" + s.edition.id, s.units[0].id)}
-              >
-                Read in edition
-              </button>
-              <ChooseComparison catalog={catalog} choose={choose} />
-            </>
-          )}
-          {tab === "matches" && (
-            <Matches catalog={catalog} id={id} end={end} choose={choose} span={!!s.span} />
-          )}
-          {tab === "graph" && <Relations id={id} open={open} />}
-          {tab === "compare" && <ComparePanel id={id} end={end} other={other} open={open} />}
+          <TabBody
+            tab={tab}
+            s={s}
+            catalog={catalog}
+            id={id}
+            end={end}
+            other={other}
+            choose={choose}
+            open={open}
+          />
         </>
       )}
     </Resource>
+  );
+}
+function TabBody({
+  tab,
+  s,
+  catalog,
+  id,
+  end,
+  other,
+  choose,
+  open,
+}: {
+  tab: string;
+  s: Selection;
+  catalog: Catalog;
+  id: string;
+  end: string;
+  other: string;
+  choose: (key: string) => void;
+  open: Open;
+}) {
+  if (tab === "computed")
+    return s.composition ? (
+      <CompositionPanel c={s.composition} open={open} />
+    ) : (
+      <Containing unit={s.units[0].id} open={open} />
+    );
+  if (tab === "matches")
+    return <Matches catalog={catalog} id={id} end={end} choose={choose} span={!!s.span} />;
+  if (tab === "graph") return <Relations id={id} open={open} />;
+  if (tab === "compare") return <ComparePanel id={id} end={end} other={other} open={open} />;
+  return (
+    <>
+      <TextColumn s={s} open={open} />
+      <button className="primary" onClick={() => open("edition/" + s.edition.id, s.units[0].id)}>
+        Read in edition
+      </button>
+      <ChooseComparison catalog={catalog} choose={choose} />
+    </>
   );
 }

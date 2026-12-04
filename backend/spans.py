@@ -35,6 +35,13 @@ def edition_spans(db, edition, rule):
 
 
 def parts(db, entity, end=None):
+    if entity.startswith("composition/"):
+        from .compositions import units
+
+        try:
+            return units(db, entity)
+        except KeyError as missing:
+            raise ValueError(str(missing)) from None
     if entity.startswith("window/"):
         rows = db.execute(
             """SELECT u.* FROM members m JOIN units u ON u.id=m.unit

@@ -18,6 +18,25 @@ def connect(path=None):
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
+    if "key" not in {r[1] for r in db.execute("PRAGMA table_info(compositions)")}:
+        # Compositions recorded before stable keys existed get theirs from their members.
+        from .recording import composition_key
+
+        with db:
+            db.execute("ALTER TABLE compositions ADD COLUMN key TEXT")
+            for run, cid, edition in db.execute("SELECT run,id,edition_id FROM compositions").fetchall():
+                units = [r[0] for r in db.execute(
+                    "SELECT unit FROM composition_members WHERE run=? AND composition=? ORDER BY pos", (run, cid))]
+                db.execute("UPDATE compositions SET key=? WHERE run=? AND id=?", (composition_key(edition, units), run, cid))
+    if "ranking" not in {r[1] for r in db.execute("PRAGMA table_info(candidates)")}:
+        # One query may have a ranked list per target edition or view; the key names the list.
+        with db:
+            db.execute("ALTER TABLE candidates RENAME TO candidates_before_ranking")
+            db.executescript(SCHEMA)
+            db.execute("""INSERT INTO candidates(run,query,ranking,rank,target,scores)
+                SELECT run,query,'',rank,target,scores FROM candidates_before_ranking""")
+            db.execute("DROP TABLE candidates_before_ranking")
+    db.executescript(INDEXES)
     return db
 
 
@@ -63,7 +82,7 @@ CREATE TABLE IF NOT EXISTS comparisons(run INTEGER PRIMARY KEY REFERENCES runs, 
  left_end TEXT, right_id TEXT NOT NULL, scores TEXT NOT NULL, pairs TEXT NOT NULL, members TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS compositions(run INTEGER NOT NULL REFERENCES runs, id INTEGER NOT NULL,
  edition_id TEXT NOT NULL, scale TEXT, first INTEGER NOT NULL, last INTEGER NOT NULL,
- origins TEXT NOT NULL, gaps TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(run,id));
+ origins TEXT NOT NULL, gaps TEXT NOT NULL, evidence TEXT NOT NULL, key TEXT, PRIMARY KEY(run,id));
 CREATE TABLE IF NOT EXISTS composition_members(run INTEGER NOT NULL, composition INTEGER NOT NULL,
  pos INTEGER NOT NULL, unit TEXT NOT NULL, PRIMARY KEY(run,composition,pos));
 CREATE TABLE IF NOT EXISTS containment(run INTEGER NOT NULL, parent INTEGER NOT NULL, child INTEGER NOT NULL,
@@ -75,11 +94,19 @@ CREATE TABLE IF NOT EXISTS alignments(run INTEGER NOT NULL REFERENCES runs, id I
 CREATE TABLE IF NOT EXISTS alignment_pairs(run INTEGER NOT NULL, alignment INTEGER NOT NULL, pos INTEGER NOT NULL,
  left_unit TEXT NOT NULL, right_unit TEXT NOT NULL, score REAL, PRIMARY KEY(run,alignment,pos));
 CREATE TABLE IF NOT EXISTS candidates(run INTEGER NOT NULL REFERENCES runs, query TEXT NOT NULL,
- rank INTEGER NOT NULL, target TEXT NOT NULL, scores TEXT NOT NULL, PRIMARY KEY(run,query,rank));
+ ranking TEXT NOT NULL DEFAULT '', rank INTEGER NOT NULL, target TEXT NOT NULL, scores TEXT NOT NULL,
+ PRIMARY KEY(run,query,ranking,rank));
 CREATE TABLE IF NOT EXISTS judgments(id INTEGER PRIMARY KEY, subject TEXT NOT NULL, verdict TEXT NOT NULL,
  rationale TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL, run INTEGER REFERENCES runs, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spend(at TEXT NOT NULL, space TEXT NOT NULL, language TEXT, texts INTEGER NOT NULL,
  chars INTEGER NOT NULL, tokens INTEGER NOT NULL, usd REAL NOT NULL, purpose TEXT NOT NULL);
+"""
+
+INDEXES = """
+CREATE INDEX IF NOT EXISTS compositions_by_key ON compositions(key,run);
+CREATE INDEX IF NOT EXISTS compositions_by_edition ON compositions(run,edition_id,first);
+CREATE INDEX IF NOT EXISTS composition_units ON composition_members(unit,run);
+CREATE INDEX IF NOT EXISTS alignments_by_edition ON alignments(left_edition,right_edition,run);
 """
 
 

@@ -3,7 +3,7 @@
 An experiment is a module in backend/experiments/ that declares
   EXPERIMENT    its ID in docs/design/narrative-experiments.dataset.json
   PARAMS        default parameters, as JSON values
-  SPACE_PARAMS  the parameters that hold embedding space specs (optional)
+  SPACE_PARAMS  the parameters that hold embedding space specs; a None value is an unused space
   ROLE          "discovery" (default) or "evaluation"
   run(ctx)      the method, which reads and records only through ctx
 
@@ -12,13 +12,10 @@ backend modules it reaches, its parameters, the extract and spans outputs of the
 the descriptor of every space it may use and, for an evaluation, the judgments it reads. An
 identical finished run is reused. A failed run stays in `runs` with its error and without outputs.
 
-Outputs are rows keyed by run, so runs coexist and can be compared: compositions and their
-containment, alignments, retrieval candidates and metrics. Recording enforces the data contract
-in docs/design/narrative-discovery.md. Evaluation judgments are reachable only from evaluation
-modules, so discovery code cannot read them.
+Outputs are rows keyed by run (backend/recording.py), so runs coexist and can be compared.
+Evaluation judgments are reachable only from evaluation modules, so discovery code cannot read them.
 """
 
-import bisect
 import hashlib
 import importlib
 import json
@@ -29,28 +26,15 @@ from types import ModuleType
 
 import numpy as np
 
-from .embedding import Budget, edition_vectors, space, space_key
+from .discovery.sequence import build as build_sequence
+from .embedding import Budget, edition_vectors, space, space_key, text_vectors
 from .pipeline import fingerprint, now
+from .recording import ContractError, Recorder, discard, outputs
 from .slices import SLICES
 
-# The rows each run owns, in a stable column order without the run itself.
-OUTPUTS = {
-    "compositions": "id,edition_id,scale,first,last,origins,gaps,evidence",
-    "composition_members": "composition,pos,unit",
-    "containment": "parent,child",
-    "alignments": "id,left_edition,right_edition,left_composition,right_composition,raw,normalized,"
-                  "left_coverage,right_coverage,evidence",
-    "alignment_pairs": "alignment,pos,left_unit,right_unit,score",
-    "candidates": "query,rank,target,scores",
-    "judgments": "subject,verdict,rationale,evidence,source",
-}
 ROLES = ("discovery", "evaluation")
 # Source files reach an experiment through the slice's extract and spans digests, not its code.
 INDIRECT = ("backend.sources", "backend.parsers", "backend.slices", "backend.source")
-
-
-class ContractError(ValueError):
-    pass
 
 
 def module_digest(module):
@@ -74,23 +58,23 @@ def module_digest(module):
     return h.hexdigest()
 
 
-class Context:
-    """What a discovery experiment may read and record. Reads are limited to the slice."""
+class Context(Recorder):
+    """What a discovery experiment may read and record. Reads and records are limited to the slice."""
 
     def __init__(self, db, run, slice_, params, spaces, budget, log):
-        self._db, self.run, self.slice, self.params, self.log = db, run, slice_, params, log
+        super().__init__(db, run)
+        self.slice, self.params, self.log = slice_, params, log
         self.editions = list(slice_.editions)
         self.rng = np.random.default_rng(params.get("seed", 0))
         self._spaces, self._budget = spaces, budget
-        self._metrics, self._next = {}, {"compositions": 0, "alignments": 0}
-        self._memberships, self._members, self._units, self._texts = {}, {}, {}, {}
-        self._contains = set()
-
-    # -- reading ---------------------------------------------------------------------------
 
     def _edition(self, edition):
         if edition not in self.slice.editions:
             raise ContractError(f"{edition} is not in slice {self.slice.name}")
+
+    def language(self, edition):
+        self._edition(edition)
+        return self._db.execute("SELECT language FROM editions WHERE id=?", (edition,)).fetchone()[0]
 
     def units(self, edition):
         """Native units in source order, blank ones included, as dicts of id, pos, section, ref, text."""
@@ -119,138 +103,17 @@ class Context:
         self._edition(edition)
         return edition_vectors(self._db, self.space(spec), edition, self._budget, f"experiment run {self.run}")
 
-    def _locate(self, unit):
-        if unit not in self._units:
-            row = self._db.execute("SELECT edition_id,pos FROM units WHERE id=?", (unit,)).fetchone()
-            if not row:
-                raise ContractError(f"Unknown unit {unit}")
-            self._units[unit] = (row[0], row[1])
-        return self._units[unit]
+    def sequence(self, edition, spec):
+        """The edition's units with text as a discovery sequence in a declared space."""
+        return build_sequence(edition, self.units(edition), self.vectors(edition, spec))
 
-    def _skipped(self, edition, a, b):
-        """Units with text strictly between positions a and b. Blank units are not gaps."""
-        if edition not in self._texts:
-            self._texts[edition] = [r[0] for r in self._db.execute(
-                "SELECT pos FROM units WHERE edition_id=? AND trim(text)!='' ORDER BY pos", (edition,))]
-        positions = self._texts[edition]
-        return bisect.bisect_left(positions, b) - bisect.bisect_right(positions, a)
-
-    # -- recording ---------------------------------------------------------------------------
-
-    def metric(self, name, value):
-        self._metrics[name] = json.loads(json.dumps(value))
-
-    def composition(self, edition, units, origin, scale=None, children=(), gap_evidence=(), evidence=None):
-        """Record a span of one edition's units in source order and return its id.
-
-        A span that skips units with text states evidence for each such gap, in order. Children
-        are compositions it strictly contains. Recording the same membership again adds the
-        origin and its evidence to the existing composition."""
-        self._edition(edition)
-        units = list(units)
-        if not units:
-            raise ContractError("A composition has members")
-        located = [self._locate(u) for u in units]
-        if any(e != edition for e, _ in located):
-            raise ContractError(f"A composition holds units of {edition} only")
-        positions = [p for _, p in located]
-        if any(b <= a for a, b in zip(positions, positions[1:])):
-            raise ContractError("Composition members are distinct and in source order")
-        gaps = [(i, n) for i, (a, b) in enumerate(zip(positions, positions[1:]))
-                if (n := self._skipped(edition, a, b))]
-        if len(gap_evidence) != len(gaps):
-            raise ContractError(
-                f"This composition skips text at {len(gaps)} places and states evidence for {len(gap_evidence)}")
-        key = (edition, tuple(units))
-        if key in self._memberships:
-            cid = self._merge(self._memberships[key], origin, evidence)
-        else:
-            self._next["compositions"] += 1
-            cid = self._next["compositions"]
-            gap_rows = [{"after": units[i], "before": units[i + 1], "omitted": n, "evidence": ev}
-                        for (i, n), ev in zip(gaps, gap_evidence)]
-            self._db.execute(
-                "INSERT INTO compositions VALUES(?,?,?,?,?,?,?,?,?)",
-                (self.run, cid, edition, None if scale is None else str(scale), positions[0], positions[-1],
-                 json.dumps([origin]), json.dumps(gap_rows, ensure_ascii=False),
-                 json.dumps({origin: evidence}, ensure_ascii=False)),
-            )
-            self._db.executemany("INSERT INTO composition_members VALUES(?,?,?,?)",
-                                 ((self.run, cid, i, u) for i, u in enumerate(units)))
-            self._memberships[key] = cid
-            self._members[cid] = (edition, frozenset(units))
-        for child in children:
-            self.contain(cid, child)
-        return cid
-
-    def contain(self, parent, child):
-        """Record that a composition strictly contains another of the same edition. A composition
-        may sit in several hierarchies; strict containment keeps them acyclic."""
-        for cid in (parent, child):
-            if cid not in self._members:
-                raise ContractError(f"Composition {cid} is not in this run")
-        if self._members[parent][0] != self._members[child][0]:
-            raise ContractError("Containment stays within one edition")
-        if not self._members[child][1] < self._members[parent][1]:
-            raise ContractError("A parent strictly contains its child")
-        if (parent, child) not in self._contains:
-            self._contains.add((parent, child))
-            self._db.execute("INSERT INTO containment VALUES(?,?,?)", (self.run, parent, child))
-
-    def _merge(self, cid, origin, evidence):
-        origins, recorded = self._db.execute(
-            "SELECT origins,evidence FROM compositions WHERE run=? AND id=?", (self.run, cid)).fetchone()
-        origins, recorded = json.loads(origins), json.loads(recorded)
-        if origin not in origins:
-            origins.append(origin)
-            recorded[origin] = evidence
-            self._db.execute("UPDATE compositions SET origins=?,evidence=? WHERE run=? AND id=?",
-                             (json.dumps(origins), json.dumps(recorded, ensure_ascii=False), self.run, cid))
-        return cid
-
-    def alignment(self, pairs, raw=None, normalized=None, left_coverage=None, right_coverage=None,
-                  left_composition=None, right_composition=None, evidence=None):
-        """Record an ordered alignment between two editions as (left unit, right unit, score)
-        pairs and return its id. Both sides advance in source order; a unit may pair with several
-        on the other side, but pairs never cross or repeat. Raw, normalized and coverage scores
-        stay separate."""
-        pairs = list(pairs)
-        if not pairs:
-            raise ContractError("An alignment has pairs")
-        left = [self._locate(a) for a, _, _ in pairs]
-        right = [self._locate(b) for _, b, _ in pairs]
-        sides = {e for e, _ in left}, {e for e, _ in right}
-        if len(sides[0]) != 1 or len(sides[1]) != 1:
-            raise ContractError("Each side of an alignment is one edition")
-        left_edition, right_edition = sides[0].pop(), sides[1].pop()
-        self._edition(left_edition)
-        self._edition(right_edition)
-        if left_edition == right_edition:
-            raise ContractError("An alignment joins two editions; within one edition, record a composition")
-        steps = zip([p for _, p in left], [p for _, p in right], [p for _, p in left[1:]], [p for _, p in right[1:]])
-        if any(l2 < l1 or r2 < r1 or (l1, r1) == (l2, r2) for l1, r1, l2, r2 in steps):
-            raise ContractError("Alignment pairs advance in source order on both sides without crossing or repeating")
-        for cid, edition in ((left_composition, left_edition), (right_composition, right_edition)):
-            if cid is not None and (cid not in self._members or self._members[cid][0] != edition):
-                raise ContractError(f"Composition {cid} is not in this run and edition {edition}")
-        self._next["alignments"] += 1
-        aid = self._next["alignments"]
-        self._db.execute(
-            "INSERT INTO alignments VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (self.run, aid, left_edition, right_edition, left_composition, right_composition, raw, normalized,
-             left_coverage, right_coverage, json.dumps(evidence, ensure_ascii=False)),
-        )
-        self._db.executemany("INSERT INTO alignment_pairs VALUES(?,?,?,?,?,?)",
-                             ((self.run, aid, i, a, b, s) for i, (a, b, s) in enumerate(pairs)))
-        return aid
-
-    def candidate(self, query, rank, target, scores):
-        """Record one ranked retrieval result: query and target are unit or span ids, or
-        'composition:<id>' of this run; scores holds every score that produced the rank."""
-        if not isinstance(rank, int) or rank < 1:
-            raise ContractError("Ranks start at 1")
-        self._db.execute("INSERT INTO candidates VALUES(?,?,?,?,?)",
-                         (self.run, query, rank, target, json.dumps(scores, sort_keys=True)))
+    def text_vectors(self, texts, spec, language):
+        """Vectors for arbitrary texts (whole spans, for instance) in a declared space, through the
+        cache and the spend guard. Oversized texts are refused rather than truncated."""
+        resolved = self.space(spec)
+        if too_long := [t for t in texts if resolved.too_long(resolved.prepare(t))]:
+            raise ContractError(f"{len(too_long)} texts exceed the model input; embed their parts and pool them instead")
+        return text_vectors(self._db, resolved, texts, self._budget, language, f"experiment run {self.run}")
 
 
 class EvaluationContext(Context):
@@ -300,11 +163,6 @@ def slice_inputs(db, slice_):
     return inputs
 
 
-def outputs(db, run):
-    return {t: [tuple(r) for r in db.execute(f"SELECT {columns} FROM {t} WHERE run=? ORDER BY rowid", (run,))]
-            for t, columns in OUTPUTS.items()}
-
-
 def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False, holdout=False, log=print):
     """Run an experiment module on a slice, or return the identical finished run. Returns
     (run id, reused)."""
@@ -320,6 +178,8 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
     params = {**module.PARAMS, **overrides}
     spaces = {}
     for param in getattr(module, "SPACE_PARAMS", ()):
+        if params[param] is None:  # an optional space the run does not use
+            continue
         resolved = space(params[param])
         spaces[space_key(resolved)] = resolved
     role = getattr(module, "ROLE", "discovery")
@@ -355,8 +215,7 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
         db.rollback()
         with db:
             # Embedding commits as it goes, so outputs may have been committed with it.
-            for table in OUTPUTS:
-                db.execute(f"DELETE FROM {table} WHERE run=?", (run,))
+            discard(db, run)
             db.execute("UPDATE runs SET stats=?,finished=? WHERE id=?",
                        (json.dumps({"error": f"{type(error).__name__}: {error}", "spend": round(budget.spent, 6)}),
                         now(), run))

@@ -31,6 +31,8 @@ Each upstream source has one file in `backend/sources/`. It declares the source'
 | `structure` | edition | containment, reading order and membership edges |
 | `align` | witness group | aligned-reference edges |
 | `neighbors` | unit, window | cross-tradition semantic neighbors, updated incrementally |
+| `compose` | embedded edition | computed segments, their merge hierarchy and resumption candidates |
+| `parallels` | edition pair with enough neighbor anchors | calibrated local alignments between the two editions; those passing false-discovery control become `computed parallel` edges |
 
 A stage reruns when its parameters or upstream outputs change. An upstream rerun with identical output leaves everything below it current.
 
@@ -92,6 +94,13 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 ## Research experiments
 
-Segmentation, composition and cross-text discovery methods run as experiments on named edition slices ([design](docs/design/narrative-discovery.md)). `.venv/bin/python -m backend experiment run <module> --slice <name>` runs a module from `backend/experiments/`, `--set PARAM=JSON` changes a parameter, and `--spend-limit USD` permits paid embedding of uncached inputs. A run whose code, parameters, slice inputs and embedding spaces are unchanged is reused. `experiment list`, `experiment show RUN` and `experiment slices` inspect runs and slices; `experiment judge` records an evaluation-only judgment that discovery code cannot read. Each run's results are stored under its run id, so results from different runs can be compared. A failed run keeps its error and none of its results. The [experiment registry](docs/design/narrative-experiments.dataset.json) cites the runs behind each result.
+Discovery methods live in `backend/discovery/` as functions over ordered unit vectors and texts:
+- multiscale boundary evidence and boundary choice;
+- hierarchical composition and discontinuous resumption;
+- anchor chaining with local alignment;
+- calibration against shuffled and unrelated nulls;
+- independent comparison views, rank fusion and evaluation measures.
+
+The `compose` and `parallels` stages run them with the defaults declared in `backend/discovery/recipe.py`. The application reads the stages' materialized runs, through the inspector's computed-composition tab, the graph and the comparison view. Experiments run the same functions with other parameters on named edition slices ([design](docs/design/narrative-discovery.md)); each experiment ID in the registry has a module in `backend/experiments/`. `.venv/bin/python -m backend experiment run <module> --slice <name>` runs a module from `backend/experiments/`, `--set PARAM=JSON` changes a parameter, and `--spend-limit USD` permits paid embedding of uncached inputs. A run whose code, parameters, slice inputs and embedding spaces are unchanged is reused. `experiment list`, `experiment show RUN` and `experiment slices` inspect runs and slices; `experiment judge` records an evaluation-only judgment that discovery code cannot read. Each run's results are stored under its run id, so results from different runs can be compared. A failed run keeps its error and none of its results. The [experiment registry](docs/design/narrative-experiments.dataset.json) cites the runs behind each result.
 
 Run `make check` for backend regression tests, frontend lint, TypeScript and a production frontend build. After `make build`, run `make verify` to reconcile the local editions and reference inventories against the acquired artifacts, the current source files, the semantic index, window contiguity, graph endpoints and the lineage records.

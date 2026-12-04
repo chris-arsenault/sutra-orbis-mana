@@ -75,10 +75,16 @@ def verify_library(db):
     for table in ("editions", "units", "spans", "inputs", "edges"):
         if db.execute(f"SELECT 1 FROM {table} WHERE run IS NULL LIMIT 1").fetchone():
             problems.append(f"{table} has rows without a producing run")
-    # Edge endpoints are units, spans, edition/<id> or work/<name>.
+    # Edge endpoints are units, spans, edition/<id>, work/<name> or served computed compositions.
     nodes = {r[0] for r in db.execute("SELECT id FROM units UNION ALL SELECT id FROM spans")}
     nodes |= {f"edition/{r[0]}" for r in db.execute("SELECT id FROM editions")}
     nodes |= {f"work/{r[0]}" for r in db.execute("SELECT DISTINCT work FROM editions")}
+    nodes |= {r[0] for r in db.execute(
+        "SELECT key FROM compositions WHERE run IN (SELECT run FROM materializations WHERE stage IN ('compose','parallels'))")}
+    # Research outputs belong to finished runs; a failed or interrupted run keeps none.
+    for table in ("compositions", "alignments", "candidates"):
+        if db.execute(f"SELECT 1 FROM {table} WHERE run NOT IN (SELECT id FROM runs WHERE output IS NOT NULL) LIMIT 1").fetchone():
+            problems.append(f"{table} has rows of a run that did not finish")
     dangling = [
         f"{src} → {dst} ({stage} {scope})"
         for src, dst, stage, scope in db.execute("SELECT src,dst,stage,scope FROM edges")
@@ -95,10 +101,18 @@ def verify_library(db):
         if (p[0] == "embed" and p[1] in awaiting and p[2] == "never built")
         or (awaiting and p[0] in ("index", "neighbors") and p[2] == "upstream will rerun")
     ]
+    # Discovery stages that have never run wait for their methods to be released for the corpus;
+    # once built, a stale discovery stage is a problem like any other.
+    discovery = [p for p in stale if p[0] in ("compose", "parallels")
+                 and (p[2] == "never built" or (p[0] == "parallels" and p[1] == "pairs"
+                                               and not db.execute("SELECT 1 FROM materializations WHERE stage='parallels'").fetchone()))]
+    pending += discovery
     problems += [f"stale {stage} {scope}: {reason}" for stage, scope, reason in stale if (stage, scope, reason) not in pending]
     print(f"{sum(totals.values()):,} readable native records across {len(totals)} traditions")
     if awaiting:
         print(f"{len(awaiting)} editions in {active().name}'s languages await embedding; their index coverage is not checked")
+    if discovery:
+        print(f"{len(discovery)} discovery stages (compose, parallels) have never run on this corpus")
     if problems:
         print(f"{len(problems)} problems:")
         for p in problems[:200]:

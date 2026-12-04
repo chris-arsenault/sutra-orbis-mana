@@ -5,6 +5,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from . import compositions
 from .comparisons import diff, saved_compare
 from .corpus import DATA, ROOT, artifact_path, connect
 from .embedding import current_index
@@ -117,6 +118,12 @@ def api(db, path, q):
             q.get("method", "multi"),
             q,
         )
+    if path == "/api/compositions":
+        return compositions.containing(db, q["unit"])
+    if path == "/api/composition":
+        return compositions.describe(db, key)
+    if path == "/api/alignment":
+        return compositions.alignment(db, int(q["run"]), int(q["alignment"]))
     if path == "/api/lineage":
         return lineage(db, key)
     if path == "/api/diff":

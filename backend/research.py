@@ -221,11 +221,17 @@ def selection(db, key, end=None):
         if extra:
             unit["locator"] = json.loads(extra[0])
     span = db.execute("SELECT * FROM spans WHERE id=?", (key,)).fetchone()
+    composition = None
+    if key.startswith("composition/"):
+        from .compositions import describe
+
+        composition = describe(db, key)
     return {
         "id": key,
         "edition": edition_for(db, rows),
         "units": rows,
         "span": dict(span) if span else None,
+        "composition": composition,
     }
 
 

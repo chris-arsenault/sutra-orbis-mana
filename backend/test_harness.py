@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import unittest
@@ -212,6 +213,65 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(sum(len(c) for c in self.calls), embedded)
         with self.assertRaisesRegex(harness.ContractError, "SPACE_PARAMS"):
             self.run_("t_undeclared", body, params=params)
+
+    def test_every_experiment_module_runs_on_a_fixture_slice(self):
+        db = corpus.connect(":memory:")
+        self.addCleanup(db.close)
+        rng = np.random.default_rng(0)
+        words = [f"w{i}" for i in range(300)]
+        base = [" ".join(rng.choice(words, 6)) + f" Name{i // 8}" for i in range(48)]
+        texts = {"x": base, "y": [" ".join(rng.choice(words, 6)) for _ in range(10)] + base[12:30]
+                 + [" ".join(rng.choice(words, 6)) for _ in range(12)], "z": [" ".join(rng.choice(words, 6)) for _ in range(40)]}
+        for edition, rows in texts.items():
+            db.execute("INSERT INTO editions(id,work,tradition,language) VALUES(?,?,?,'en')", (edition, edition, edition))
+            for pos, text in enumerate(rows):
+                db.execute("INSERT INTO units(id,edition_id,pos,ref,text,section) VALUES(?,?,?,?,?,?)",
+                           (f"{edition}/{pos}", edition, pos, str(pos), text, f"s{pos // 16}"))
+            for start in range(0, len(rows) - 3, 4):
+                span = f"window/{edition}/{start}"
+                db.execute("INSERT INTO spans(id,edition_id,kind) VALUES(?,?,'window')", (span, edition))
+                db.executemany("INSERT INTO members VALUES(?,?,?)", [(span, f"{edition}/{start + i}", i) for i in range(4)])
+            run = db.execute("INSERT INTO runs(stage,scope,fingerprint,params,inputs,started) VALUES('x','x','x','{}','{}','t')").lastrowid
+            for stage in ("extract", "spans"):
+                db.execute("INSERT INTO materializations VALUES(?,?,?,?,?)", (stage, edition, run, "f", f"{stage}-{edition}"))
+        db.commit()
+
+        def embed(batch):
+            out = []
+            for text in batch:
+                v = np.random.default_rng(int(hashlib.sha256(text.encode()).hexdigest()[:8], 16)).normal(size=16)
+                out.append((v / np.linalg.norm(v)).astype("<f4"))
+            return out, None
+
+        free = SimpleNamespace(name="free", price=0.0, per_text=0.0, dimensions=16, batch=64, workers=1, embed=embed,
+                               languages=("en",), descriptor=lambda: {"provider": "fake", "dimensions": 16},
+                               prepare=lambda text: text, too_long=lambda text: False)
+        modules = ["smoke", "segment", "segment_distributional", "segment_continuity", "compose", "resume", "align",
+                   "order", "views", "calibrate", "rank"]
+        with patch.dict(embedding.SPACES, {"free": free}), \
+                patch.dict(harness.SLICES, {"fx": Slice("fx", "dev", ("x", "y", "z"), "")}):
+            runs = {}
+            for name in modules:
+                overrides = {"space": "free"}
+                if name in ("align", "order", "calibrate"):
+                    overrides.update(shuffles=5, unrelated=5)
+                if name == "align":
+                    overrides["exhaustive_k"] = 10
+                with self.subTest(name):
+                    runs[name], _ = harness.execute(db, name, "fx", overrides, log=lambda *_: None)
+            aligned = db.execute("SELECT left_edition,right_edition FROM alignments WHERE run=?", (runs["align"],)).fetchall()
+            self.assertIn(("x", "y"), [tuple(r) for r in aligned])
+            stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (runs["align"],)).fetchone()[0])
+            self.assertTrue(0 <= stats["metrics"]["x~y"]["pruning_recall"] <= 1)
+            subject = db.execute("""SELECT l.key||'~'||r.key FROM alignments a
+                JOIN compositions l ON l.run=a.run AND l.id=a.left_composition
+                JOIN compositions r ON r.run=a.run AND r.id=a.right_composition WHERE a.run=? LIMIT 1""",
+                                 (runs["align"],)).fetchone()[0]
+            harness.record_judgment(db, subject, "parallel", "the same passage", ["x/12", "y/10"], "agent source review")
+            run, _ = harness.execute(db, "evaluate", "fx", {"run": runs["align"]}, log=lambda *_: None)
+            stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (run,)).fetchone()[0])
+            self.assertEqual(stats["metrics"]["judged"], 1)
+            self.assertEqual(stats["metrics"]["precision_judged@5"], 1.0)
 
     def test_qwen_input_modes_are_separate_spaces(self):
         base = space("qwen3-8b-1024")

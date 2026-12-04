@@ -4,11 +4,14 @@ Edges are built per scope so one source can change without rebuilding the graph:
   structure  per edition   work → edition, containment, reading order, window membership
   align     per group     aligned witnesses of the same text sharing a native reference
   neighbors  per kind      the closest passages in other traditions and works
+  parallels  per edition pair  calibrated local alignments between computed compositions
 """
 
 from collections import defaultdict
 
 import numpy as np
+
+from .compositions import label as composition_label
 
 NEIGHBORS = 3
 # float32 cosines of unit vectors err by well under 1e-5; candidates this close to the k-th are rescored exactly.
@@ -150,8 +153,8 @@ def update_neighbors(db, index, kind, changed, previous):
 def neighborhood(db, key, offset=0):
     rows = db.execute(
         """SELECT *, CASE WHEN src=:id THEN dst ELSE src END AS target FROM edges
-        WHERE src=:id OR dst=:id ORDER BY CASE kind WHEN 'aligned edition' THEN 0 WHEN 'has member' THEN 1
-        WHEN 'semantic neighbor' THEN 2 ELSE 3 END, score DESC, src,dst LIMIT 51 OFFSET :offset""",
+        WHERE src=:id OR dst=:id ORDER BY CASE kind WHEN 'aligned edition' THEN 0 WHEN 'computed parallel' THEN 1
+        WHEN 'has member' THEN 2 WHEN 'semantic neighbor' THEN 3 ELSE 4 END, score DESC, src,dst LIMIT 51 OFFSET :offset""",
         {"id": key, "offset": offset},
     ).fetchall()
     edges = []
@@ -163,5 +166,7 @@ def neighborhood(db, key, offset=0):
             UNION ALL SELECT s.title||' · '||e.work FROM spans s JOIN editions e ON e.id=s.edition_id WHERE s.id=?""",
             (target, target),
         ).fetchone()
-        edges.append({**dict(r), "label": label[0] if label else target})
+        if not label and target.startswith("composition/"):
+            label = (composition_label(db, target),)
+        edges.append({**dict(r), "label": label[0] if label and label[0] else target})
     return {"edges": edges, "more": len(rows) > 50}

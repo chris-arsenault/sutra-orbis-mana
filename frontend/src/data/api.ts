@@ -75,7 +75,62 @@ export interface Selection {
   id: string;
   edition: Edition;
   span: Span | null;
+  composition: CompositionDetail | null;
   units: Unit[];
+}
+export interface CompositionSummary {
+  key: string;
+  edition: string;
+  scale: string | null;
+  origins: string[];
+  first_ref: string | null;
+  last_ref: string | null;
+  size: number;
+  discontinuous: boolean;
+}
+export interface Parallel {
+  run: number;
+  alignment: number;
+  side: "left" | "right";
+  other: string;
+  other_edition: string;
+  raw: number | null;
+  normalized: number | null;
+  coverage: [number | null, number | null];
+  p: number | null;
+  discovery: boolean | null;
+}
+export interface CompositionDetail extends CompositionSummary {
+  evidence: Record<string, unknown>;
+  gaps: { after: string; before: string; omitted: number; evidence: unknown }[];
+  parents: string[];
+  children: string[];
+  stage: { stage: string; scope: string } | null;
+  run: number;
+  parallels: Parallel[];
+}
+export interface AlignmentPair {
+  pos: number;
+  score: number | null;
+  left_id: string;
+  left_ref: string;
+  left_text: string;
+  right_id: string;
+  right_ref: string;
+  right_text: string;
+}
+export interface AlignmentDetail {
+  run: number;
+  alignment: number;
+  left_edition: string;
+  right_edition: string;
+  left: string | null;
+  right: string | null;
+  raw: number | null;
+  normalized: number | null;
+  coverage: [number | null, number | null];
+  evidence: Record<string, unknown>;
+  pairs: AlignmentPair[];
 }
 export interface Hit {
   id: string;

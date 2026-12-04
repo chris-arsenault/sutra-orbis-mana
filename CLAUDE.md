@@ -15,7 +15,9 @@ The application finds and presents computed comparisons between historical relig
 | `backend/spans.py` | Editorial boundaries, mechanical windows and range membership |
 | `backend/embedding.py`, `research.py`, `graph.py` | Embedding spaces and the paid-spend guard, cached vectors, comparison methods and typed adjacency |
 | `backend/server.py`, `frontend/src/` | Loopback API, local source artifacts and React research views |
-| `backend/harness.py`, `slices.py`, `experiments/` | Research experiments on named slices: run lineage and reuse, run-scoped compositions, alignments, candidates and metrics under the data contract, isolated evaluation judgments ([design](docs/design/narrative-discovery.md)) |
+| `backend/discovery/` | Label-free discovery methods: boundary evidence and choice, hierarchical composition, resumption, anchor chaining and local alignment, calibration, comparison views, ranking, metrics; recipe defaults for the `compose` and `parallels` stages |
+| `backend/recording.py`, `compositions.py` | Run-scoped compositions, containment, alignments and candidates under the data contract; the served (materialized) ones for the API |
+| `backend/harness.py`, `slices.py`, `experiments/` | Research experiments on named slices: run lineage and reuse, one module per registry experiment, isolated evaluation judgments ([design](docs/design/narrative-discovery.md)) |
 | `backend/evaluation.py` | Embedding-space controls: same-reference recovery across translations and languages; corpus cost projection |
 
 The source edition owns reference numbering. Align editions only where their reference systems correspond. Structural, alignment and computed edges have distinct types. For commands, read the local setup and evaluation sections in [README.md](README.md).
