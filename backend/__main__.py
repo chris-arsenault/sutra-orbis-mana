@@ -18,7 +18,7 @@ def main():
     build.add_argument("--stage", action="append", default=[], choices=STAGES)
     build.add_argument("--force", action="store_true", help="Rerun the selected stages even when current")
     build.add_argument("--dry-run", action="store_true", help="Name each stale stage and why")
-    spend = "Dollar limit on paid embedding for this command; paid spaces refuse to run without it"
+    spend = "Dollar limit on paid embedding and generation for this command; paid calls refuse to run without it"
     build.add_argument("--spend-limit", type=float, metavar="USD", help=spend)
     commands.add_parser("status", help="Same as build --dry-run")
     trace = commands.add_parser("lineage", help="Runs behind a passage, span or edition")
@@ -29,7 +29,7 @@ def main():
     evaluate_ = commands.add_parser("evaluate", help="Cross-translation and cross-language recovery, and cost projection")
     evaluate_.add_argument("--space", action="append", choices=sorted(SPACES), help="Spaces to test (default: the active one)")
     evaluate_.add_argument("--spend-limit", type=float, metavar="USD", help=spend)
-    commands.add_parser("spend", help="Recorded paid embedding by day and space")
+    commands.add_parser("spend", help="Recorded paid embedding and generation by day and model")
     commands.add_parser("verify")
     pair = commands.add_parser("compare", help="Compare two passages or spans and save the dated result")
     pair.add_argument("left")
@@ -79,7 +79,7 @@ def run(parser, args, db):
         ).fetchall()
         for day, space, texts, tokens, usd in rows:
             print(f"{day} {space:24} {texts:>9,} texts {tokens:>12,} tokens  ${usd:.4f}")
-        print(f"daily limit ${DAILY_LIMIT:.2f}" if rows else "No paid embedding recorded.")
+        print(f"daily limit ${DAILY_LIMIT:.2f}" if rows else "No paid model calls recorded.")
     elif args.command == "verify":
         from .coverage import verify_library
 
@@ -127,10 +127,13 @@ def build_(parser, args, db):
             cost = result.budget.cost(result.space, result.paid["tokens"], result.paid["texts"])
             print(f"Paid embedding on {result.space.name}: {result.paid['texts']:,} uncached texts, "
                   f"about {result.paid['tokens']:,} tokens, up to ${cost:.2f}")
+        if result.paid["generation_requests"]:
+            print(f"Paid generation: {result.paid['generation_requests']:,} uncached requests, "
+                  f"up to ${result.paid['generation_usd']:.2f} (stages whose inputs will change are not counted)")
         for r in db.execute("SELECT id,stage,scope,started FROM runs WHERE finished IS NULL"):
             print(f"interrupted run {r[0]}: {r[1]} {r[2]} started {r[3]}; nothing was materialized")
     elif result.budget.spent:
-        print(f"Paid embedding spent ${result.budget.spent:.4f} on {result.space.name}")
+        print(f"Paid model calls spent ${result.budget.spent:.4f}")
     if result.failed:
         raise SystemExit("Inspect failed editions: " + ", ".join(sorted(result.failed)))
 

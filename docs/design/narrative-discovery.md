@@ -71,6 +71,19 @@ A thread follows one participant through an edition. Short absences stay inside 
 
 Advanced functions read English, so other languages are handled through translation. A thread found in a translation is ported onto the original edition through the shared native references. The ported span keeps the original's own order. Original passages without any translation counterpart fill the span when they fall inside one continuous stretch. Passages whose counterparts lie outside the thread become gaps that state why. The ported span is then vectorized from the original's own passages.
 
+An embedded original with no aligned English edition is machine-translated instead. A language model translates consecutive passages of one source section together, giving one English text per passage, and the extractor reads that translation. Each mention records whether it lies in the native text or in the translation. Threads of such an edition are built on the original's own passages directly, so nothing is ported onto it.
+
+### Model readings
+
+A language model reads passages through OpenRouter (`backend/generation.py`), under the same spend guard as paid embedding. Each reading task in `backend/discovery/readings.py` supplies the prompt, a strict JSON schema and a check. Passages are shown with their unit ids, and every item of an answer cites the passages it rests on. The check drops an item that cites no passage it was shown and counts it. An answer that fails the schema or the check is asked again once, with the reason. Answers are cached by generator, task version and request, so an identical request is paid once.
+
+- **Accounts** of a span list its participants with their roles, its events in narrated order (agent, action, the one acted on), its claims and its outcomes. Accounts are open-form, with no taxonomy.
+- **Relations** (`backend/discovery/relations.py`) render each account as text, optionally with participants replaced by role tokens in order of first appearance. Each account's nearest accounts in other editions are matched event by event with the affine-gap local alignment of §6 over event-vector similarity. Role consistency measures whether the aligned events map participants one to one.
+- **Contrast** of two aligned spans states what they share, where they differ and where they contradict each other, each point citing both sides. The pair is read in both orders; the relation stands only when both orders give it, and otherwise the reading abstains.
+- **Boundary adjudication** reads the gaps whose prominence lies near the cut threshold. Join removes a cut, split adds one and uncertain leaves it. A change that would leave a segment below the minimum size is not made. The reading is kept in the boundary's evidence.
+
+Readings are computed evidence beside the source text, never labels. The application marks them as model output with their citations.
+
 ## 6. Independent comparative discovery
 
 Use ANN retrieval on native units, mechanical windows and multiple discovered scales. Retrieve top-k with target work/tradition diversity where appropriate; reciprocal neighbors are a confidence signal, not a hard requirement. Calibrate raw cosine with local density/hubness correction (CSLS, neighborhood percentile or margin), and downweight ubiquitous language; retain raw scores. Separate translations, shared textual families and near duplicates from other candidates; do not infer independent origins from tradition IDs.
@@ -138,24 +151,25 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 | --- | --- | --- |
 | SEG-01 | Multiscale semantic change points | `segment` |
 | SEG-02 | Distributional versus centroid context | `segment_distributional` |
-| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token and participant persistence, source divisions as a prior) |
+| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token and participant persistence, source divisions as a prior); `adjudicate` (model reading of near-threshold gaps) |
 | COMP-01 | Ordered hierarchical composition | `compose` |
 | COMP-02 | Discontinuous resumption | `resume` (shared participants where extracted, else rare tokens) |
 | COMP-03 | Participant threads ported to originals | `threads` |
+| COMP-04 | Threads from machine translation | `translation` |
 | REP-01 | Direct versus pooled span embeddings | `views` (direct embedding with `direct_space`) |
 | ALIGN-01 | Independent cross-text discovery | `align` (pruning recall with `exhaustive_k`) |
 | ALIGN-02 | Sequence matching versus topical similarity | `order` |
 | REP-02 | Distributional matching | `views` (coverage and transport views) |
-| REP-03 | Source-grounded abstraction | — |
-| REP-04 | Relational representations | — |
-| DIFF-01 | Contrast independent of cosine | — |
+| REP-03 | Source-grounded abstraction | `accounts` |
+| REP-04 | Relational representations | `relations` |
+| DIFF-01 | Contrast independent of cosine | `contrast` |
 | RANK-01 | Calibration and boilerplate suppression | `calibrate` |
 | RANK-02 | Multi-view retrieval and reranking | `rank` |
 | ML-01 | Learned methods justified by observed failures | — |
 | SYS-01 | Source-scoped iteration and cache reuse | `smoke`; stage reuse and pruning in `backend/test_discovery.py` |
 | EVAL-01 | End-to-end discovery quality | `evaluate` (evaluation role) |
 
-Speaker and connective signals, REP-03, REP-04, DIFF-01 and model-adjudicated boundaries have no modules yet. ML-01 starts only when measured failures justify training.
+Speaker and connective signals have no module yet. ML-01 starts only when measured failures justify training.
 
 ## 10. Delivery and acceptance
 

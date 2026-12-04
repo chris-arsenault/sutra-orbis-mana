@@ -26,7 +26,8 @@ from .spans import parts, span_text
 
 # Edit to switch the space the pipeline builds. Everything embedded under other spaces stays cached.
 ACTIVE = "qwen3-8b-1024"
-# Ceiling on recorded paid embedding per UTC day, in USD, whatever limit a command passes.
+# Ceiling on recorded paid model calls (embedding and generation) per UTC day, in USD, whatever
+# limit a command passes.
 DAILY_LIMIT = 5.0
 
 
@@ -218,9 +219,12 @@ class Budget:
         if not space.price:
             return
         cost = self.cost(space, tokens, texts)
-        need = f"{purpose}: about {tokens:,} tokens, ${cost:.4f} on {space.name}"
+        self.check(cost, f"{purpose}: about {tokens:,} tokens, ${cost:.4f} on {space.name}")
+
+    def check(self, cost, need):
+        """Refuse a paid call of about `cost` dollars beyond this command's or the day's limit."""
         if self.limit is None:
-            raise SpendRefused(f"{need}. Paid embedding needs --spend-limit USD.")
+            raise SpendRefused(f"{need}. Paid model calls need --spend-limit USD.")
         if self.spent + cost > self.limit:
             raise SpendRefused(f"{need}; ${self.spent:.2f} of this command's ${self.limit:.2f} limit is spent.")
         if self.today() + cost > DAILY_LIMIT:
@@ -229,12 +233,14 @@ class Budget:
     def record(self, space, language, texts, chars, tokens, purpose):
         if not space.price:
             return
-        usd = self.cost(space, tokens, texts)
+        self.spend(space.name, language, texts, chars, tokens, self.cost(space, tokens, texts), purpose)
+
+    def spend(self, name, language, texts, chars, tokens, usd, purpose):
         self.spent += usd
         with self.db:
             self.db.execute(
                 "INSERT INTO spend VALUES(?,?,?,?,?,?,?,?)",
-                (datetime.now(timezone.utc).isoformat(timespec="seconds"), space.name, language, texts, chars,
+                (datetime.now(timezone.utc).isoformat(timespec="seconds"), name, language, texts, chars,
                  tokens, usd, purpose),
             )
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import align, boundaries, calibration, entities, hierarchy, lexical, ranking, signals
+from . import align, boundaries, calibration, entities, hierarchy, lexical, ranking, readings, relations, signals
 
 # Boundary evidence and boundary choice.
 SEGMENT = {
@@ -95,6 +95,36 @@ PORT = {
     "min_coverage": 0.5,             # share of members that must have an aligned original unit
 }
 
+# Model readings (readings.py through backend/generation.py).
+TRANSLATE = {
+    "generator": "haiku-5.5",
+    "block_chars": 3000,             # consecutive passages of one section translated together
+}
+CONTRAST = {
+    "generator": "haiku-5.5",
+    "max_units": 40,                 # longer sides are not read; the count is reported
+}
+ADJUDICATE = {
+    "enabled": False,                # compose asks the model about ambiguous gaps (paid, needs --spend-limit)
+    "generator": "haiku-5.5",
+    "band": 0.5,                     # peaks whose prominence is within this of SEGMENT min_prominence
+    "max_gaps": 50,
+    "width": 4,                      # units shown on each side of the gap
+}
+ACCOUNTS = {
+    "generator": "haiku-5.5",
+    "origins": ["segment"],          # which compositions get an account (origin prefix)
+    "max_units": 40,
+}
+RELATIONS = {
+    "anonymize": True,               # role tokens instead of names in the rendered accounts
+    "k": 5,                          # nearest accounts in other editions matched per account
+    "min_events": 2,
+    "threshold": 0.5,                # event cosine a pair must exceed to score
+    "gap_open": 0.3,
+    "gap_extend": 0.1,
+}
+
 
 @dataclass
 class Intrinsic:
@@ -107,12 +137,16 @@ class Intrinsic:
     tops: list
     resumptions: list = field(default_factory=list)
     continuity: dict = field(default_factory=dict)
+    readings: dict = field(default_factory=dict)  # adjudicated gap -> decision, applied, was_cut, prominence
 
 
-def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants=None):
+def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants=None, adjudicator=None,
+              adjudicate=ADJUDICATE):
     """Segments, hierarchy and resumptions of one sequence. Participants (entities.Participants
     over seq.units) add participant persistence to the boundary evidence and serve as continuity
-    wherever a stage asks for entities; without them, continuity is rare-token overlap."""
+    wherever a stage asks for entities; without them, continuity is rare-token overlap. An
+    adjudicator (a list of readings.adjudication tasks -> their decisions) reads the gaps whose
+    prominence lies near the cut threshold and may add or remove those cuts."""
     vocab = lexical.Vocabulary(seq.texts) if (segment.get("lexical_weight") or segment.get("persistence_weight")
                                              or compose.get("continuity_weight") or resume.get("enabled")) else None
 
@@ -127,6 +161,14 @@ def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants
     else:
         cuts, cut_evidence = boundaries.peaks(score, segment["min_prominence"], segment["min_distance"],
                                               segment["min_size"])
+    read = {}
+    if adjudicator is not None:
+        gaps = readings.ambiguous(score, segment["min_prominence"], adjudicate["band"], adjudicate["max_gaps"])
+        tasks = [readings.adjudication(*readings.context(seq, k, adjudicate["width"])) for k in gaps]
+        cuts, read = readings.adjudicate(cuts, list(gaps), adjudicator(tasks) if tasks else [], len(seq),
+                                         segment["min_size"])
+        read = {k: {**v, "prominence": gaps[k]} for k, v in read.items()}
+        cut_evidence = {k: {**cut_evidence.get(k, {}), **({"reading": read[k]} if k in read else {})} for k in cuts}
     for k in cuts:
         cut_evidence[k] = {**cut_evidence.get(k, {}), "gap_score": _round(score[k]),
                            **{name: _round(values[k]) for name, values in components.items()}}
@@ -144,7 +186,7 @@ def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants
         resuming = continuity(resume)
         used["resume"] = resuming.name
         found = hierarchy.resumptions(seq, segs, resume, resuming)[: resume["top"]]
-    return Intrinsic(score, components, cuts, cut_evidence, segs, nodes, tops, found, used)
+    return Intrinsic(score, components, cuts, cut_evidence, segs, nodes, tops, found, used, read)
 
 
 def _round(value):
@@ -194,6 +236,35 @@ def record_port(recorder, original, source, translation, origins, ported):
                                           "coverage": ported["coverage"], "unmapped": ported["unmapped"][:20],
                                           "unmapped_count": len(ported["unmapped"]), "filled": ported["filled"][:20],
                                           "filled_count": len(ported["filled"]), "inversions": ported["inversions"]})
+
+
+def relational(accounts, renders, events, params=RELATIONS):
+    """Pairs of accounts in different editions that tell matching event sequences.
+
+    accounts: (key, edition, account) triples; renders: one unit vector per account (its rendered
+    text); events: per account, one unit vector per event. Each account's `k` nearest accounts in
+    other editions by render cosine are matched by relations.match; pairs with aligned events are
+    returned once, best normalized score first."""
+    if len(accounts) < 2:
+        return []
+    matrix = np.asarray(renders)
+    editions = np.array([e for _, e, _ in accounts])
+    candidates = set()
+    for start in range(0, len(accounts), 1024):
+        block = matrix[start:start + 1024] @ matrix.T
+        for row, sims in enumerate(block):
+            i = start + row
+            sims = np.where(editions == editions[i], -np.inf, sims)
+            for j in np.argsort(-sims)[: params["k"]]:
+                if np.isfinite(sims[j]):
+                    candidates.add((min(i, int(j)), max(i, int(j))))
+    found = []
+    for i, j in sorted(candidates):
+        matched = relations.match(accounts[i][2], accounts[j][2], events[i], events[j], params)
+        if matched and matched["pairs"]:
+            found.append({"left": accounts[i][0], "right": accounts[j][0],
+                          "render_cosine": round(float(matrix[i] @ matrix[j]), 6), **matched})
+    return sorted(found, key=lambda f: (-f["normalized"], f["left"], f["right"]))
 
 
 def pair_anchors(a, b, k, method):

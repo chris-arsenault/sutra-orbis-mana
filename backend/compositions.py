@@ -8,6 +8,34 @@ import json
 
 SERVED = "SELECT run FROM materializations WHERE stage IN ('threads','compose','parallels','port')"
 PARTICIPANTS = "SELECT run FROM materializations WHERE stage='entities'"
+READINGS = "SELECT run FROM materializations WHERE stage IN ('accounts','contrast','relations')"
+TRANSLATIONS = "SELECT run FROM materializations WHERE stage='translate'"
+
+
+def readings(db, subject):
+    """Served model readings of a subject (a composition key, or two joined by '~') by task."""
+    return {task: json.loads(output) for task, output in db.execute(
+        f"SELECT task,output FROM readings WHERE subject=? AND run IN ({READINGS}) ORDER BY run", (subject,))}
+
+
+def relations(db, key):
+    """Served relation readings that pair this composition with another, best first."""
+    out = []
+    for subject, output in db.execute(f"""SELECT subject,output FROM readings WHERE task='relation'
+            AND (subject LIKE ? OR subject LIKE ?) AND run IN ({READINGS})""", (f"{key}~%", f"%~{key}")):
+        left, right = subject.split("~", 1)
+        if key in (left, right):
+            found = json.loads(output)
+            out.append({**found, "other": right if left == key else left, "side": "left" if left == key else "right"})
+    return sorted(out, key=lambda r: -r["normalized"])
+
+
+def translations(db, edition, section=None):
+    """Served machine translations of an edition's units (optionally one section) by unit id."""
+    rows = db.execute(f"""SELECT t.unit,t.text FROM translations t JOIN units u ON u.id=t.unit
+        WHERE t.edition_id=? AND (? IS NULL OR u.section=?) AND t.run IN ({TRANSLATIONS})""",
+                      (edition, section, section))
+    return dict(rows.fetchall())
 
 
 def locate(db, key):
@@ -50,7 +78,8 @@ def describe(db, key):
     stage = db.execute("SELECT stage,scope FROM materializations WHERE run=?", (run,)).fetchone()
     return {**_summary(db, row), "evidence": json.loads(row["evidence"]), "gaps": json.loads(row["gaps"]),
             "parents": _keys(db, run, parents), "children": _keys(db, run, children),
-            "stage": dict(stage) if stage else None, "run": run, "parallels": parallels(db, key)}
+            "stage": dict(stage) if stage else None, "run": run, "parallels": parallels(db, key),
+            "account": readings(db, key).get("account"), "relations": relations(db, key)}
 
 
 def containing(db, unit):
@@ -94,10 +123,12 @@ def alignment(db, run, aid):
         WHERE p.run=? AND p.alignment=? ORDER BY p.pos""", (run, aid))]
     keys = {side: db.execute("SELECT key FROM compositions WHERE run=? AND id=?", (run, row[f"{side}_composition"])).fetchone()
             for side in ("left", "right")}
+    left, right = (keys[s][0] if keys[s] else None for s in ("left", "right"))
     return {"run": run, "alignment": aid, "left_edition": row["left_edition"], "right_edition": row["right_edition"],
-            "left": keys["left"][0] if keys["left"] else None, "right": keys["right"][0] if keys["right"] else None,
+            "left": left, "right": right,
             "raw": row["raw"], "normalized": row["normalized"], "coverage": [row["left_coverage"], row["right_coverage"]],
-            "evidence": json.loads(row["evidence"]), "pairs": pairs}
+            "evidence": json.loads(row["evidence"]), "pairs": pairs,
+            "contrast": readings(db, f"{left}~{right}").get("contrast") if left and right else None}
 
 
 def participants(db, unit):
@@ -116,7 +147,7 @@ def participants(db, unit):
     out = []
     for source, via in sources:
         rows = db.execute(f"""SELECT c.edition_id,c.id,c.label,c.type,c.mentions,c.units,
-            group_concat(m.text, ' | ') AS here FROM mentions m
+            group_concat(m.text, ' | ') AS here, max(m.layer) AS layer FROM mentions m
             JOIN chains c ON c.run=m.run AND c.edition_id=m.edition_id AND c.id=m.chain
             WHERE m.unit=? AND m.run IN ({PARTICIPANTS}) GROUP BY c.edition_id,c.id ORDER BY c.units DESC""",
                           (source,))

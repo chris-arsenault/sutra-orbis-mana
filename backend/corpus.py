@@ -36,6 +36,10 @@ def connect(path=None):
             db.execute("""INSERT INTO candidates(run,query,ranking,rank,target,scores)
                 SELECT run,query,'',rank,target,scores FROM candidates_before_ranking""")
             db.execute("DROP TABLE candidates_before_ranking")
+    if "layer" not in {r[1] for r in db.execute("PRAGMA table_info(mentions)")}:
+        # Mentions may point into a unit's translation rather than its native text.
+        with db:
+            db.execute("ALTER TABLE mentions ADD COLUMN layer TEXT NOT NULL DEFAULT 'native'")
     db.executescript(INDEXES)
     return db
 
@@ -101,7 +105,13 @@ CREATE TABLE IF NOT EXISTS chains(run INTEGER NOT NULL REFERENCES runs, edition_
  PRIMARY KEY(run,edition_id,id));
 CREATE TABLE IF NOT EXISTS mentions(run INTEGER NOT NULL REFERENCES runs, edition_id TEXT NOT NULL, unit TEXT NOT NULL,
  start INTEGER NOT NULL, stop INTEGER NOT NULL, chain INTEGER NOT NULL, text TEXT NOT NULL, type TEXT,
- PRIMARY KEY(run,unit,start,stop,chain));
+ layer TEXT NOT NULL DEFAULT 'native', PRIMARY KEY(run,unit,start,stop,chain));
+CREATE TABLE IF NOT EXISTS translations(run INTEGER NOT NULL REFERENCES runs, edition_id TEXT NOT NULL,
+ unit TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(run,unit));
+CREATE TABLE IF NOT EXISTS readings(run INTEGER NOT NULL REFERENCES runs, subject TEXT NOT NULL, task TEXT NOT NULL,
+ output TEXT NOT NULL, PRIMARY KEY(run,subject,task));
+CREATE TABLE IF NOT EXISTS generations(key TEXT PRIMARY KEY, generator TEXT NOT NULL, task TEXT NOT NULL,
+ output TEXT NOT NULL, prompt_tokens INTEGER, completion_tokens INTEGER, usd REAL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS judgments(id INTEGER PRIMARY KEY, subject TEXT NOT NULL, verdict TEXT NOT NULL,
  rationale TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL, run INTEGER REFERENCES runs, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spend(at TEXT NOT NULL, space TEXT NOT NULL, language TEXT, texts INTEGER NOT NULL,
@@ -115,6 +125,8 @@ CREATE INDEX IF NOT EXISTS composition_units ON composition_members(unit,run);
 CREATE INDEX IF NOT EXISTS alignments_by_edition ON alignments(left_edition,right_edition,run);
 CREATE INDEX IF NOT EXISTS mentions_by_unit ON mentions(unit,run);
 CREATE INDEX IF NOT EXISTS mentions_by_chain ON mentions(run,edition_id,chain);
+CREATE INDEX IF NOT EXISTS translations_by_unit ON translations(unit,run);
+CREATE INDEX IF NOT EXISTS readings_by_subject ON readings(subject,run);
 """
 
 

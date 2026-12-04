@@ -79,7 +79,8 @@
       "Experiment ID": "SEG-03",
       "Metrics": "Boundary quality, error type, source evidence, cost",
       "Question": "Which automatic continuity signals improve segmentation?",
-      "Status": "Planned"
+      "Status": "Planned",
+      "Recipe and parameters": "backend/experiments/segment_continuity.py; backend/experiments/adjudicate.py; recipe.SEGMENT, recipe.ADJUDICATE"
     },
     {
       "Baseline": "Flat segmentation; fixed windows",
@@ -142,7 +143,8 @@
       "Experiment ID": "REP-03",
       "Metrics": "Recall, nDCG, evidence fidelity, cost",
       "Question": "Does source-grounded abstraction improve discovery beyond wording?",
-      "Status": "Planned"
+      "Status": "Planned",
+      "Recipe and parameters": "backend/experiments/accounts.py; recipe.ACCOUNTS"
     },
     {
       "Baseline": "Sequential and holistic vectors",
@@ -151,7 +153,8 @@
       "Experiment ID": "REP-04",
       "Metrics": "Structural match quality, evidence fidelity, coverage, cost",
       "Question": "Can relational representations recover structural parallels and distinctions?",
-      "Status": "Planned"
+      "Status": "Planned",
+      "Recipe and parameters": "backend/experiments/relations.py; recipe.ACCOUNTS, recipe.RELATIONS"
     },
     {
       "Baseline": "Cosine alone",
@@ -160,7 +163,8 @@
       "Experiment ID": "DIFF-01",
       "Metrics": "Precision, symmetry, calibration, abstention",
       "Question": "Can meaningful contrasts be identified independent of similarity?",
-      "Status": "Planned"
+      "Status": "Planned",
+      "Recipe and parameters": "backend/experiments/contrast.py; recipe.CONTRAST"
     },
     {
       "Baseline": "Raw cosine and alignment scores",
@@ -216,6 +220,16 @@
       "Evaluation and controls": "Same-size random original spans as control for translation-original vector agreement; inspect unmapped, filled and reordered units; name-masked comparison",
       "Metrics": "Thread size distribution, port coverage, inversions, translation-original pooled cosine against controls",
       "Recipe and parameters": "backend/experiments/threads.py; recipe.THREADS, recipe.PORT",
+      "Status": "Planned"
+    },
+    {
+      "Experiment ID": "COMP-04",
+      "Question": "Do participant threads read from a machine translation agree with threads read from a published translation of the same original?",
+      "Baseline": "Threads from the published translation, carried through the reference alignment",
+      "Candidate methods": "Model translation of consecutive passages per source section; local entity and coreference extraction on the translation; threads on the original's own passages",
+      "Evaluation and controls": "Originals with a published English edition aligned by reference; random published units as the control for unit agreement",
+      "Metrics": "Best unit Jaccard of each machine thread with the published translation's threads; machine-to-published unit cosine against random units; cost",
+      "Recipe and parameters": "backend/experiments/translation.py; recipe.TRANSLATE, recipe.ENTITIES, recipe.THREADS",
       "Status": "Planned"
     }
   ]

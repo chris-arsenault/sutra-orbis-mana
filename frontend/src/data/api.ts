@@ -108,6 +108,41 @@ export interface CompositionDetail extends CompositionSummary {
   stage: { stage: string; scope: string } | null;
   run: number;
   parallels: Parallel[];
+  account: Account | null;
+  relations: Relation[];
+}
+/** A model's cited account of a span (accounts stage); every item names the passages it rests on. */
+export interface Account {
+  participants: { name: string; role: string; units: string[] }[];
+  events: { agent: string; action: string; patient: string; units: string[] }[];
+  claims: { statement: string; units: string[] }[];
+  outcomes: { statement: string; units: string[] }[];
+  dropped: number;
+}
+/** Two accounts whose event sequences align (relations stage). */
+export interface Relation {
+  other: string;
+  side: "left" | "right";
+  pairs: [number, number, number][];
+  normalized: number;
+  coverage: [number, number];
+  role_consistency: number | null;
+  render_cosine: number;
+}
+export interface ContrastPoint {
+  kind: "shared" | "different" | "contradictory";
+  statement: string;
+  left: string[];
+  right: string[];
+}
+/** A contrast of two aligned spans, read in both orders (contrast stage). */
+export interface Contrast {
+  relation: string;
+  agree: boolean;
+  relations: [string, string];
+  points: ContrastPoint[];
+  points_swapped: ContrastPoint[];
+  dropped: number;
 }
 export interface Participant {
   edition_id: string;
@@ -119,6 +154,7 @@ export interface Participant {
   here: string;
   unit: string;
   via: string | null;
+  layer: "native" | "translation";
 }
 export interface AlignmentPair {
   pos: number;
@@ -142,6 +178,7 @@ export interface AlignmentDetail {
   coverage: [number | null, number | null];
   evidence: Record<string, unknown>;
   pairs: AlignmentPair[];
+  contrast: Contrast | null;
 }
 export interface Hit {
   id: string;

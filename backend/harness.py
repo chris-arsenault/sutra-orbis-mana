@@ -4,12 +4,14 @@ An experiment is a module in backend/experiments/ that declares
   EXPERIMENT    its ID in docs/design/narrative-experiments.dataset.json
   PARAMS        default parameters, as JSON values
   SPACE_PARAMS  the parameters that hold embedding space specs; a None value is an unused space
+  GENERATOR_PARAMS  the parameters that hold generator names (backend/generation.py); None is unused
   ROLE          "discovery" (default) or "evaluation"
   run(ctx)      the method, which reads and records only through ctx
 
 Each execution is a run of stage `experiment`. Its fingerprint covers the module's code and the
 backend modules it reaches, its parameters, the extract and spans outputs of the slice's editions,
-the descriptor of every space it may use and, for an evaluation, the judgments it reads. An
+the descriptor of every space and generator it may use and, for an evaluation, the judgments it
+reads. Paid embedding and generation go through the run's --spend-limit. An
 identical finished run is reused. A failed run stays in `runs` with its error and without outputs.
 
 Outputs are rows keyed by run (backend/recording.py), so runs coexist and can be compared.
@@ -29,6 +31,7 @@ import numpy as np
 from .discovery.sequence import build as build_sequence
 from .embedding import Budget, edition_vectors, space, space_key, text_vectors
 from .entities import load as load_participants
+from .generation import generate_many, generator, generator_key
 from .graph import aligned_units
 from .pipeline import fingerprint, now
 from .recording import ContractError, Recorder, discard, outputs
@@ -63,12 +66,26 @@ def module_digest(module):
 class Context(Recorder):
     """What a discovery experiment may read and record. Reads and records are limited to the slice."""
 
-    def __init__(self, db, run, slice_, params, spaces, budget, log):
+    def __init__(self, db, run, slice_, params, spaces, budget, log, generators=()):
         super().__init__(db, run)
         self.slice, self.params, self.log = slice_, params, log
         self.editions = list(slice_.editions)
         self.rng = np.random.default_rng(params.get("seed", 0))
-        self._spaces, self._budget = spaces, budget
+        self._spaces, self._budget, self._generators = spaces, budget, set(generators)
+
+    def generate(self, spec, tasks):
+        """Validated answers of a declared generator to readings tasks, through the shared cache.
+        Uncached requests need the run's --spend-limit."""
+        if spec not in self._generators:
+            raise ContractError("Generators an experiment uses are named in GENERATOR_PARAMS, so its fingerprint covers them")
+        return generate_many(self._db, generator(spec), tasks, self._budget, f"experiment run {self.run}")
+
+    def translations(self, edition):
+        """The edition's materialized machine translation by unit id, or {} without one."""
+        self._edition(edition)
+        row = self._db.execute("SELECT run FROM materializations WHERE stage='translate' AND scope=?",
+                               (edition,)).fetchone()
+        return dict(self._db.execute("SELECT unit,text FROM translations WHERE run=?", (row[0],))) if row else {}
 
     def _edition(self, edition):
         if edition not in self.slice.editions:
@@ -180,11 +197,12 @@ def slice_inputs(db, slice_):
         if not all(outputs_):
             raise ContractError(f"Build extract and spans for {edition} before experimenting on it")
         inputs[edition] = [o[0] for o in outputs_]
-        # Participants are an input only where they were extracted.
-        extracted = db.execute("SELECT output FROM materializations WHERE stage='entities' AND scope=?",
-                               (edition,)).fetchone()
-        if extracted:
-            inputs[edition].append(extracted[0])
+        # Machine translations and participants are inputs only where they were built.
+        for stage in ("translate", "entities"):
+            built = db.execute("SELECT output FROM materializations WHERE stage=? AND scope=?",
+                               (stage, edition)).fetchone()
+            if built:
+                inputs[edition].append(f"{stage}:{built[0]}")
     return inputs
 
 
@@ -207,8 +225,13 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
             continue
         resolved = space(params[param])
         spaces[space_key(resolved)] = resolved
+    generators = {params[p] for p in getattr(module, "GENERATOR_PARAMS", ()) if params[p] is not None}
+    for spec in generators:
+        generator(spec)  # an unknown name fails before the run starts
     role = getattr(module, "ROLE", "discovery")
     inputs = {"code": module_digest(module), "slice": slice_inputs(db, slice_), "spaces": sorted(spaces)}
+    if generators:
+        inputs["generators"] = sorted(generator_key(generator(s)) for s in generators)
     if role == "evaluation":
         inputs["judgments"] = fingerprint(judgments(db))
     scope = f"{module.EXPERIMENT}/{name}/{slice_name}"
@@ -225,7 +248,8 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
             (scope, print_, json.dumps(params, ensure_ascii=False), json.dumps(inputs), now()),
         ).lastrowid
     budget = Budget(db, spend_limit)
-    ctx = (EvaluationContext if role == "evaluation" else Context)(db, run, slice_, params, spaces, budget, log)
+    ctx = (EvaluationContext if role == "evaluation" else Context)(db, run, slice_, params, spaces, budget, log,
+                                                                   generators)
     try:
         module.run(ctx)
         recorded = outputs(db, run)

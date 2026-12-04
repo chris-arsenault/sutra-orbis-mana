@@ -156,6 +156,7 @@ function ReaderBody({ id, sections, focus, open }: ReaderProps) {
   const [throughRef, setThroughRef] = useState(focus);
   const query = useResource<Unit[]>("/units", { edition: id, section });
   const endQuery = useResource<Unit[]>("/units", { edition: id, section: through });
+  const translated = useResource<Record<string, string>>("/translations", { edition: id, section });
   function goSection(value: string) {
     setSection(value);
     setThrough(value);
@@ -212,7 +213,7 @@ function ReaderBody({ id, sections, focus, open }: ReaderProps) {
                     Inspect range
                   </button>
                 </div>
-                <Passages units={units} open={open} />
+                <Passages units={units} translations={translated.data ?? {}} open={open} />
               </>
             );
           }}
@@ -222,7 +223,10 @@ function ReaderBody({ id, sections, focus, open }: ReaderProps) {
   );
 }
 
-function Passages({ units, open }: { units: Unit[]; open: Open }) {
+type PassagesProps = { units: Unit[]; translations: Record<string, string>; open: Open };
+/** The section's passages; an edition read through a machine translation shows it, labelled,
+ * under each passage. */
+function Passages({ units, translations, open }: PassagesProps) {
   return (
     <div className="reading">
       {units.map((u) => (
@@ -231,6 +235,9 @@ function Passages({ units, open }: { units: Unit[]; open: Open }) {
             {u.ref}
           </button>{" "}
           <PassageText unit={u} />
+          {translations[u.id] && (
+            <small className="locator">machine translation · {translations[u.id]}</small>
+          )}
         </p>
       ))}
     </div>

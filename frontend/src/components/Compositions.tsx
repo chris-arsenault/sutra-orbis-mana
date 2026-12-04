@@ -8,6 +8,7 @@ import {
   type Participant,
   useResource,
 } from "../data/api";
+import { AccountView, ContrastView, RelationsView } from "./Readings";
 import { Resource } from "./SharedUI";
 
 function fixed(v: number | null | undefined, digits = 3) {
@@ -44,6 +45,7 @@ function Participants({ unit, open }: { unit: string; open: Open }) {
                   <span className="eyebrow">
                     {p.type ?? "participant"} · {p.mentions} mentions in {p.units} passages
                     {p.via ? ` · through the aligned ${p.via} passage` : ""}
+                    {p.layer === "translation" ? " · read from the machine translation" : ""}
                   </span>
                   <strong>{p.label}</strong>
                   <small>
@@ -149,6 +151,7 @@ function Alignment({ p, open }: { p: Parallel; open: Open }) {
       {(a) => (
         <>
           <AlignmentScores a={a} />
+          {a.contrast && <ContrastView contrast={a.contrast} open={open} />}
           <table className="history">
             <thead>
               <tr>
@@ -235,6 +238,7 @@ export function CompositionPanel({ c, open }: { c: CompositionDetail; open: Open
     <section>
       <h2>How this span was computed</h2>
       <Provenance c={c} open={open} />
+      {c.account && <AccountView account={c.account} open={open} />}
       {c.gaps.length > 0 && (
         <details open>
           <summary>Omitted text · {c.gaps.length} gaps</summary>
@@ -294,6 +298,7 @@ export function CompositionPanel({ c, open }: { c: CompositionDetail; open: Open
           );
         })}
       </ul>
+      <RelationsView relations={c.relations} open={open} />
       <details>
         <summary>Method evidence</summary>
         <code>{JSON.stringify(c.evidence)}</code>
