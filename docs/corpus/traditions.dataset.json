@@ -1,0 +1,380 @@
+{
+  "schema": {
+    "fields": {
+      "Acquisition notes": {
+        "type": "string"
+      },
+      "Corpus candidates": {
+        "type": "array"
+      },
+      "Coverage notes": {
+        "type": "string"
+      },
+      "Editions acquired": {
+        "type": "integer"
+      },
+      "Last verified": {
+        "type": "string"
+      },
+      "Narrative spans": {
+        "type": "integer"
+      },
+      "Original languages": {
+        "type": "string"
+      },
+      "Rights status": {
+        "allowed": [
+          "Unreviewed",
+          "Partial clearance",
+          "Cleared",
+          "Restricted"
+        ],
+        "type": "string"
+      },
+      "Segments embedded": {
+        "type": "integer"
+      },
+      "Segments ingested": {
+        "type": "integer"
+      },
+      "Source URLs": {
+        "description": "Candidate discovery endpoints, not verified acquisition or licensing.",
+        "type": "array"
+      },
+      "Source structure": {
+        "type": "string"
+      },
+      "Status": {
+        "allowed": [
+          "Not started",
+          "Researching",
+          "Acquiring",
+          "Partially ingested",
+          "Ingested",
+          "Validated",
+          "Blocked"
+        ],
+        "type": "string"
+      },
+      "Tradition": {
+        "type": "string"
+      },
+      "Word count": {
+        "type": "integer"
+      },
+      "Works acquired": {
+        "type": "integer"
+      },
+      "Works identified": {
+        "type": "integer"
+      }
+    },
+    "keys": [
+      "Tradition"
+    ]
+  },
+  "items": [
+    {
+      "Corpus candidates": [
+        "Tanakh",
+        "Dead Sea Scrolls",
+        "Talmud",
+        "Midrash"
+      ],
+      "Coverage notes": "Distinguish biblical and nonbiblical scrolls; track shared works with Christianity.",
+      "Original languages": "Hebrew; Aramaic; Greek",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.sefaria.org/",
+        "https://www.deadseascrolls.org.il/"
+      ],
+      "Source structure": "Book/chapter/verse; tractate/folio; manuscript fragments",
+      "Status": "Not started",
+      "Tradition": "Judaism"
+    },
+    {
+      "Corpus candidates": [
+        "Old Testament",
+        "New Testament",
+        "Apocrypha",
+        "Nag Hammadi texts"
+      ],
+      "Coverage notes": "Track denominational canons and shared Jewish scriptures.",
+      "Original languages": "Hebrew; Aramaic; Greek; Coptic; Latin",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.biblegateway.com/",
+        "https://www.gnosis.org/naghamm/nhl.html",
+        "https://www.gutenberg.org/"
+      ],
+      "Source structure": "Book/chapter/verse; codex/tractate",
+      "Status": "Not started",
+      "Tradition": "Christianity"
+    },
+    {
+      "Corpus candidates": [
+        "Quran",
+        "Hadith collections",
+        "Classical theological texts"
+      ],
+      "Coverage notes": "Track hadith collection, numbering and classification; separate scripture and commentary.",
+      "Original languages": "Arabic; Persian and others",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://tanzil.net/",
+        "https://sunnah.com/",
+        "https://openiti.org/"
+      ],
+      "Source structure": "Surah/ayah; collection/book/hadith; treatise sections",
+      "Status": "Not started",
+      "Tradition": "Islam"
+    },
+    {
+      "Corpus candidates": [
+        "Vedas",
+        "Upanishads",
+        "Puranas",
+        "Mahabharata",
+        "Ramayana"
+      ],
+      "Coverage notes": "Track recension and textual family.",
+      "Original languages": "Vedic Sanskrit; Classical Sanskrit; other Indic languages",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://gretil.sub.uni-goettingen.de/gretil.html",
+        "https://sacred-texts.com/hin/"
+      ],
+      "Source structure": "Hymn/verse; chapter/section; epic book",
+      "Status": "Not started",
+      "Tradition": "Hinduism"
+    },
+    {
+      "Corpus candidates": [
+        "Pali Canon",
+        "Mahayana sutras",
+        "Tibetan canon"
+      ],
+      "Coverage notes": "Preserve parallel recensions and canon distinctions.",
+      "Original languages": "Pali; Sanskrit; Chinese; Tibetan",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://suttacentral.net/",
+        "https://84000.co/",
+        "https://www.cbeta.org/"
+      ],
+      "Source structure": "Collection/discourse; sutra sections; canonical catalog IDs",
+      "Status": "Not started",
+      "Tradition": "Buddhism"
+    },
+    {
+      "Corpus candidates": [
+        "Agamas",
+        "Tattvartha Sutra"
+      ],
+      "Coverage notes": "Distinguish Svetambara and Digambara textual authority.",
+      "Original languages": "Prakrit; Sanskrit",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://jainelibrary.org/",
+        "https://gretil.sub.uni-goettingen.de/gretil.html"
+      ],
+      "Source structure": "Agama sections; sutra numbering",
+      "Status": "Not started",
+      "Tradition": "Jainism"
+    },
+    {
+      "Corpus candidates": [
+        "Guru Granth Sahib"
+      ],
+      "Coverage notes": "Preserve canonical pagination and musical structure.",
+      "Original languages": "Punjabi and other Indic languages; Gurmukhi script",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.srigranth.org/"
+      ],
+      "Source structure": "Ang; raga; hymn; verse",
+      "Status": "Not started",
+      "Tradition": "Sikhism"
+    },
+    {
+      "Corpus candidates": [
+        "Avesta",
+        "Bundahishn",
+        "Denkard"
+      ],
+      "Coverage notes": "Distinguish Avestan scripture and later Middle Persian literature.",
+      "Original languages": "Avestan; Middle Persian",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.avesta.org/",
+        "https://sacred-texts.com/zor/"
+      ],
+      "Source structure": "Yasna/hymn/verse; book/chapter",
+      "Status": "Not started",
+      "Tradition": "Zoroastrianism"
+    },
+    {
+      "Corpus candidates": [
+        "Tao Te Ching",
+        "Zhuangzi",
+        "Selected Daozang texts"
+      ],
+      "Coverage notes": "Daozang selection remains to be curated; track editions.",
+      "Original languages": "Classical Chinese",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://ctext.org/",
+        "https://www.daoren.de/"
+      ],
+      "Source structure": "Chapter; passage; canon text identifier",
+      "Status": "Not started",
+      "Tradition": "Taoism"
+    },
+    {
+      "Corpus candidates": [
+        "Four Books",
+        "Five Classics"
+      ],
+      "Coverage notes": "Track overlap between collections and commentarial layers.",
+      "Original languages": "Classical Chinese",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://ctext.org/"
+      ],
+      "Source structure": "Work/book/chapter/passage",
+      "Status": "Not started",
+      "Tradition": "Confucianism"
+    },
+    {
+      "Corpus candidates": [
+        "Kojiki",
+        "Nihon Shoki",
+        "Norito"
+      ],
+      "Coverage notes": "Differentiate chronicles, mythic accounts and liturgical texts.",
+      "Original languages": "Old Japanese; Classical Chinese",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://sacred-texts.com/shi/",
+        "https://www.gutenberg.org/"
+      ],
+      "Source structure": "Book/episode; chronicle entry; ritual prayer",
+      "Status": "Not started",
+      "Tradition": "Shinto"
+    },
+    {
+      "Corpus candidates": [
+        "Enuma Elish",
+        "Atrahasis",
+        "Epic of Gilgamesh"
+      ],
+      "Coverage notes": "Track tablet witnesses, reconstructed editions and gaps.",
+      "Original languages": "Akkadian; Sumerian",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://oracc.museum.upenn.edu/",
+        "https://www.ebl.lmu.de/"
+      ],
+      "Source structure": "Tablet/column/line; fragment",
+      "Status": "Not started",
+      "Tradition": "Mesopotamian"
+    },
+    {
+      "Corpus candidates": [
+        "Pyramid Texts",
+        "Coffin Texts",
+        "Book of the Dead"
+      ],
+      "Coverage notes": "Track witnesses and variable spell numbering.",
+      "Original languages": "Ancient Egyptian",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://thesaurus-linguae-aegyptiae.de/",
+        "https://sacred-texts.com/egy/"
+      ],
+      "Source structure": "Utterance/spell; inscription; manuscript",
+      "Status": "Not started",
+      "Tradition": "Egyptian"
+    },
+    {
+      "Corpus candidates": [
+        "Hesiod",
+        "Orphic texts",
+        "Homeric hymns"
+      ],
+      "Coverage notes": "Initial candidates predominantly Greek; Roman corpus expansion needed.",
+      "Original languages": "Ancient Greek; Latin",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.perseus.tufts.edu/",
+        "https://www.gutenberg.org/"
+      ],
+      "Source structure": "Poem/hymn/line; fragment",
+      "Status": "Not started",
+      "Tradition": "Greek and Roman"
+    },
+    {
+      "Corpus candidates": [
+        "Poetic Edda",
+        "Prose Edda"
+      ],
+      "Coverage notes": "Track manuscript and edition differences.",
+      "Original languages": "Old Norse",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://sacred-texts.com/neu/",
+        "https://www.gutenberg.org/"
+      ],
+      "Source structure": "Poem/stanza; prose book/chapter",
+      "Status": "Not started",
+      "Tradition": "Norse"
+    },
+    {
+      "Corpus candidates": [
+        "Popol Vuh",
+        "Selected surviving codices"
+      ],
+      "Coverage notes": "Codices may require scholarly transcription and non-linear representation; selection unresolved.",
+      "Original languages": "Kʼicheʼ; Mayan languages; Nahuatl and others",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.mesoweb.com/",
+        "https://www.loc.gov/"
+      ],
+      "Source structure": "Narrative section; codex page/glyph",
+      "Status": "Not started",
+      "Tradition": "Mesoamerican"
+    },
+    {
+      "Corpus candidates": [
+        "Ginza Rabba",
+        "Book of John"
+      ],
+      "Coverage notes": "Locate usable editions and assess translation rights; archive links are discovery starting points only.",
+      "Original languages": "Classical Mandaic",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://archive.org/",
+        "https://www.gutenberg.org/"
+      ],
+      "Source structure": "Book/chapter; hymn or discourse",
+      "Status": "Not started",
+      "Tradition": "Mandaeism"
+    },
+    {
+      "Corpus candidates": [
+        "Surviving scriptures and fragments"
+      ],
+      "Coverage notes": "Fragmentary multilingual corpus; source registry and edition mapping require research.",
+      "Original languages": "Middle Persian; Parthian; Sogdian; Coptic; Chinese and others",
+      "Rights status": "Unreviewed",
+      "Source URLs": [
+        "https://www.iranicaonline.org/",
+        "https://www.digital-turfan.de/"
+      ],
+      "Source structure": "Manuscript fragment; hymn; reconstructed work",
+      "Status": "Not started",
+      "Tradition": "Manichaeism"
+    }
+  ]
+}

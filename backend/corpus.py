@@ -1,0 +1,99 @@
+"""Local database and pinned source artifacts. Source rules live in backend/sources."""
+
+import hashlib
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = Path(os.environ.get("SUTRA_DATA", ROOT / ".local"))
+
+
+def connect(path=None):
+    DATA.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path or DATA / "corpus.sqlite3", timeout=60)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript(SCHEMA)
+    return db
+
+
+# Every derived row names the run that produced it. A run records the stage, its scope, the
+# parameters and input digests it was computed from, an output digest and its dates.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, stage TEXT NOT NULL, scope TEXT NOT NULL,
+ fingerprint TEXT NOT NULL, output TEXT, params TEXT NOT NULL, inputs TEXT NOT NULL, stats TEXT,
+ started TEXT NOT NULL, finished TEXT);
+CREATE INDEX IF NOT EXISTS runs_by_scope ON runs(stage,scope,id);
+CREATE TABLE IF NOT EXISTS materializations(stage TEXT, scope TEXT, run INTEGER NOT NULL REFERENCES runs,
+ fingerprint TEXT NOT NULL, output TEXT NOT NULL, PRIMARY KEY(stage,scope));
+CREATE TABLE IF NOT EXISTS editions(
+ id TEXT PRIMARY KEY, work TEXT, tradition TEXT, edition TEXT, language TEXT, status TEXT,
+ rights TEXT, url TEXT, digest TEXT, source TEXT, family TEXT, run INTEGER REFERENCES runs);
+CREATE TABLE IF NOT EXISTS units(
+ id TEXT PRIMARY KEY, edition_id TEXT REFERENCES editions ON DELETE CASCADE,
+ pos INTEGER, section TEXT, ref TEXT, text TEXT, run INTEGER REFERENCES runs,
+ UNIQUE(edition_id,pos), UNIQUE(edition_id,ref));
+CREATE TABLE IF NOT EXISTS attempts(edition_id TEXT PRIMARY KEY, error TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS spans(id TEXT PRIMARY KEY, edition_id TEXT REFERENCES editions ON DELETE CASCADE,
+ title TEXT, kind TEXT, note TEXT, run INTEGER REFERENCES runs);
+CREATE INDEX IF NOT EXISTS spans_by_edition ON spans(edition_id,kind);
+CREATE TABLE IF NOT EXISTS members(span TEXT REFERENCES spans ON DELETE CASCADE,
+ unit TEXT REFERENCES units ON DELETE CASCADE, pos INTEGER, PRIMARY KEY(span,pos), UNIQUE(span,unit));
+CREATE INDEX IF NOT EXISTS by_unit ON members(unit);
+CREATE INDEX IF NOT EXISTS unit_section ON units(edition_id,section,pos);
+CREATE TABLE IF NOT EXISTS locators(unit TEXT PRIMARY KEY REFERENCES units ON DELETE CASCADE, details TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS source_inventory(
+ edition_id TEXT PRIMARY KEY REFERENCES editions ON DELETE CASCADE, records INTEGER NOT NULL,
+ readable INTEGER NOT NULL, sections INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS vectors(space TEXT, digest TEXT, data BLOB, PRIMARY KEY(space,digest));
+CREATE TABLE IF NOT EXISTS inputs(space TEXT, entity TEXT, part INTEGER, start INTEGER, stop INTEGER,
+ digest TEXT, edition_id TEXT, run INTEGER REFERENCES runs,
+ PRIMARY KEY(space,entity,part), FOREIGN KEY(space,digest) REFERENCES vectors);
+CREATE INDEX IF NOT EXISTS inputs_by_edition ON inputs(space,edition_id);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE IF NOT EXISTS edges(src TEXT,dst TEXT,kind TEXT,evidence TEXT,score REAL,method TEXT,
+ stage TEXT, scope TEXT, run INTEGER REFERENCES runs, PRIMARY KEY(src,dst,kind));
+CREATE INDEX IF NOT EXISTS incoming ON edges(dst,kind);
+CREATE INDEX IF NOT EXISTS edges_by_scope ON edges(stage,scope);
+CREATE TABLE IF NOT EXISTS comparisons(run INTEGER PRIMARY KEY REFERENCES runs, left_id TEXT NOT NULL,
+ left_end TEXT, right_id TEXT NOT NULL, scores TEXT NOT NULL, pairs TEXT NOT NULL, members TEXT NOT NULL);
+"""
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def artifact_path(url):
+    return DATA / "sources" / digest(url.encode())
+
+
+_recent = {}
+
+
+def download(url, expected=""):
+    """Cached artifact bytes. The last few artifacts stay in memory for multi-edition sources."""
+    if url in _recent:
+        return _recent[url]
+    path = artifact_path(url)
+    path.parent.mkdir(exist_ok=True, parents=True)
+    body = path.read_bytes() if path.exists() else None
+    if body is None or (expected and digest(body) != expected):
+        with urlopen(
+            Request(url, headers={"User-Agent": "SutraOrbisMana/1.0 (local scholarly text reader)"}),
+            timeout=90,
+        ) as response:
+            body = response.read()
+        if expected and digest(body) != expected:
+            raise ValueError("Source bytes differ from the pinned edition checksum")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(body)
+        os.replace(tmp.name, path)
+    if len(_recent) >= 4:
+        _recent.pop(next(iter(_recent)))
+    _recent[url] = body
+    return body

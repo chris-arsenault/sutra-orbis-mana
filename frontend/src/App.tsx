@@ -1,0 +1,79 @@
+import { useSyncExternalStore } from "react";
+import { useResource, type Catalog } from "./data/api";
+import { Library, Reader, Search } from "./components/Library";
+import { Inspector } from "./components/Inspector";
+import { Relations } from "./components/Relations";
+import { Resource, ViewHeader } from "./components/SharedUI";
+import "./index.css";
+
+function subscribe(cb: () => void) {
+  window.addEventListener("hashchange", cb);
+  return () => window.removeEventListener("hashchange", cb);
+}
+function go(id: string, end = "") {
+  location.hash = new URLSearchParams({ id, end }).toString();
+  window.scrollTo(0, 0);
+}
+function Page({ id, end, catalog }: { id: string; end: string; catalog: Catalog }) {
+  if (id === "library") return <Library catalog={catalog} open={go} />;
+  if (id === "search") return <Search catalog={catalog} open={go} />;
+  if (id.startsWith("edition/")) {
+    const edition = catalog.editions.find((e) => e.id === id.slice(8));
+    if (!edition) return <p>Unknown edition.</p>;
+    return (
+      <>
+        <ViewHeader title={edition.work} detail={edition.tradition} />
+        <p>
+          {edition.edition} · {edition.language}
+        </p>
+        <Reader id={edition.id} focus={end} open={go} />
+        <details>
+          <summary>Edition graph</summary>
+          <Relations id={id} open={go} />
+        </details>
+      </>
+    );
+  }
+  if (id.startsWith("work/"))
+    return (
+      <>
+        <ViewHeader title={id.split("/")[1]} detail="Graph node" />
+        <Relations id={id} open={go} />
+      </>
+    );
+  return <Inspector id={id} end={end} catalog={catalog} open={go} />;
+}
+export function App() {
+  const query = useResource<Catalog>("/catalog");
+  const hash = useSyncExternalStore(subscribe, () => location.hash);
+  const params = new URLSearchParams(hash.slice(1));
+  const id = params.get("id") || "library",
+    end = params.get("end") || "";
+  return (
+    <div className="shell">
+      <aside>
+        <a className="brand" href="#id=library">
+          Sutra
+          <br />
+          Orbis Mana
+        </a>
+        <nav aria-label="Research library">
+          {[
+            ["library", "Corpus library"],
+            ["search", "Text search"],
+          ].map(([k, v]) => (
+            <a key={k} href={"#id=" + k} aria-current={id === k ? "page" : undefined}>
+              {v}
+            </a>
+          ))}
+        </nav>
+        <p className="aside-note">Comparative text research</p>
+      </aside>
+      <main id="main">
+        <Resource query={query}>
+          {(catalog) => <Page key={hash} id={id} end={end} catalog={catalog} />}
+        </Resource>
+      </main>
+    </div>
+  );
+}

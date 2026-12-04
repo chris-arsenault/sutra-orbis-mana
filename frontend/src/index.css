@@ -1,0 +1,358 @@
+@import "@fontsource/spectral/latin-400.css";
+@import "@fontsource/spectral/latin-500.css";
+@import "@fontsource-variable/source-sans-3/index.css";
+@import "@fontsource/noto-sans-coptic/400.css";
+@import "@fontsource/noto-sans-egyptian-hieroglyphs/400.css";
+@import "@fontsource/noto-sans-gurmukhi/400.css";
+
+:root {
+  color-scheme: light;
+  --paper: #f8f6ef;
+  --ink: #252b22;
+  --muted: #565d51;
+  --green: #234d3c;
+  --dark: #19382e;
+  --line: #d1d2c5;
+  --accent: #aa552f;
+  --white: #fffdf7;
+  --pale: #e7ecdf;
+  --serif:
+    "Spectral", Georgia, "Noto Sans Coptic", "Noto Sans Egyptian Hieroglyphs", "Noto Sans Gurmukhi",
+    serif;
+  --ui:
+    "Source Sans 3 Variable", system-ui, "Noto Sans Coptic", "Noto Sans Egyptian Hieroglyphs",
+    "Noto Sans Gurmukhi", sans-serif;
+  font: 16px/1.5 var(--ui);
+  color: var(--ink);
+  background: var(--paper);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+aside {
+  background: var(--dark);
+  color: var(--paper);
+  padding: 2.7rem 1.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.brand {
+  font: 2.2rem/1.04 var(--serif);
+  text-decoration: none;
+  color: inherit;
+  letter-spacing: -0.06em;
+}
+nav {
+  margin: 3rem 0;
+  display: grid;
+  width: 100%;
+  gap: 0.3rem;
+}
+nav a {
+  padding: 0.6rem 0;
+  color: var(--paper);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+nav a[aria-current="page"],
+nav a:hover {
+  border-color: var(--paper);
+}
+.aside-note {
+  margin-top: auto;
+  font-size: 0.78rem;
+}
+main {
+  width: 100%;
+  max-width: 90rem;
+  padding: clamp(1.4rem, 4vw, 4.5rem);
+  min-width: 0;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--serif);
+  line-height: 1.12;
+  letter-spacing: -0.028em;
+  font-weight: 500;
+}
+h1 {
+  font-size: clamp(2.7rem, 5vw, 5.1rem);
+  margin: 0.3rem 0 1.6rem;
+}
+h2 {
+  font-size: 1.85rem;
+}
+h3 {
+  font-size: 1.45rem;
+}
+.view-header {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1.5rem;
+}
+.eyebrow {
+  color: var(--accent);
+  font: 600 0.71rem/1.4 var(--ui);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+a,
+button {
+  color: var(--green);
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button {
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+button:hover,
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+select,
+input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.65rem 0.8rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.editions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  column-gap: 2rem;
+  margin: 1.4rem 0 2.5rem;
+}
+article {
+  padding: 1.1rem 0;
+  border-bottom: 1px solid var(--line);
+}
+article h2,
+article h3 {
+  margin: 0.4rem 0;
+}
+article p {
+  margin: 0.55rem 0;
+}
+small,
+.muted {
+  display: block;
+  color: var(--muted);
+}
+.filters,
+.tabs,
+.pager,
+.scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  align-items: flex-end;
+  margin: 1rem 0;
+}
+.filters label {
+  max-width: 100%;
+}
+.primary,
+.tabs button,
+.pager button {
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+}
+.primary,
+.tabs button[aria-pressed="true"] {
+  background: var(--green);
+  color: var(--white);
+}
+.reading p {
+  font: 1.22rem/1.65 var(--serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 1rem 0;
+}
+.locator {
+  display: block;
+  color: var(--muted);
+  font-family: var(--ui);
+}
+.ref {
+  font: 600 0.8rem var(--ui);
+  color: var(--accent);
+  margin-right: 0.45rem;
+}
+.source,
+.annotation {
+  border-left: 3px solid var(--line);
+  padding-left: 1rem;
+}
+.text-column {
+  border: 0;
+}
+.annotation {
+  color: var(--muted);
+}
+details {
+  margin: 0.85rem 0;
+}
+summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+}
+.hash,
+code {
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+.columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.3rem;
+}
+.columns article {
+  min-width: 0;
+  background: var(--white);
+  padding: 1rem;
+  border-top: 3px solid var(--green);
+}
+.columns .reading {
+  max-height: 34rem;
+  overflow: auto;
+}
+.scores div {
+  border: 1px solid var(--line);
+  padding: 0.6rem 1rem;
+}
+.scores strong {
+  font-family: var(--serif);
+  font-size: 1.6rem;
+}
+.hits,
+.edges {
+  list-style: none;
+  padding: 0;
+}
+.hits li,
+.edges li {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.hits li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+.hits small {
+  grid-column: 1/-1;
+}
+.hits button,
+.edges button {
+  font: 1.2rem var(--serif);
+}
+.edges button {
+  display: block;
+  margin: 0.3rem 0;
+}
+.history {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.history th,
+.history td {
+  padding: 0.3rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.lineage {
+  padding-left: 1.1rem;
+}
+.lineage li {
+  margin: 0.25rem 0;
+}
+.evidence > div {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0.35rem;
+  border-bottom: 1px solid var(--line);
+}
+.empty-state,
+.error {
+  padding: 1rem;
+  background: var(--pale);
+}
+.error {
+  color: var(--accent);
+}
+@media (max-width: 760px) {
+  .shell {
+    display: block;
+  }
+  aside {
+    padding: 1rem 1.4rem;
+    display: block;
+  }
+  .brand {
+    font-size: 1.35rem;
+  }
+  .brand br {
+    display: none;
+  }
+  .brand br:after {
+    content: " ";
+  }
+  .aside-note {
+    display: none;
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin: 0.6rem 0 0;
+  }
+  nav a {
+    padding: 0.2rem 0;
+  }
+  .columns {
+    grid-template-columns: 1fr;
+  }
+  .columns .reading {
+    max-height: 25rem;
+  }
+}
