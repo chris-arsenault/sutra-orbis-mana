@@ -58,7 +58,7 @@ jobs:
       - name: Verify experiment publishing with synthetic data
         run: |
           set -euo pipefail
-          rg -v '^(torch|stanza|transformers|peft)==' requirements.txt |
+          grep -Ev '^(torch|stanza|transformers|peft)==' requirements.txt |
             python -m pip install -r /dev/stdin -r requirements-databricks.txt
           setup=$(terraform -chdir=infrastructure/terraform output -json experiment)
           export SUTRA_MLFLOW_EXPERIMENT_ID=$(jq -er '.experiment_id' <<< "$setup")

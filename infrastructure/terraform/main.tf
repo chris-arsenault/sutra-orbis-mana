@@ -140,7 +140,7 @@ resource "databricks_external_location" "lakehouse" {
 
 resource "databricks_catalog" "sutra" {
   name           = local.catalog
-  storage_root   = "${databricks_external_location.lakehouse.url}/managed"
+  storage_root   = "${trimsuffix(databricks_external_location.lakehouse.url, "/")}/managed"
   isolation_mode = "ISOLATED"
 }
 
@@ -157,6 +157,6 @@ output "experiment" {
   value = {
     experiment_id = databricks_mlflow_experiment.research.id
     schema        = databricks_schema.research.id
-    delta_uri     = "${databricks_external_location.lakehouse.url}/experiment-runs"
+    delta_uri     = "${trimsuffix(databricks_external_location.lakehouse.url, "/")}/experiment-runs"
   }
 }
