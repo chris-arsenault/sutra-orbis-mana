@@ -74,13 +74,17 @@ jobs:
           export SUTRA_EXPERIMENT_TABLE="$(jq -er '.schema' <<< "$setup").experiment_runs"
           export SUTRA_DATA="$RUNNER_TEMP/sutra"
           token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
-            --duration-seconds 300 --query WebIdentityToken --output text)
+            --duration-seconds 3600 --query WebIdentityToken --output text)
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
           export SUTRA_EXPERIMENT_INPUT_SNAPSHOT="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-inputs/lakehouse-dev-v1"
           if [[ -n "$EXPERIMENT_MODULE" ]]; then
             python -m backend.databricks_inputs load lakehouse-dev "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT"
-            python -m backend experiment run "$EXPERIMENT_MODULE" --slice lakehouse-dev
+            if ! python -m backend experiment run "$EXPERIMENT_MODULE" --slice lakehouse-dev > "$SUTRA_DATA/experiment.log" 2>&1; then
+              errors="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-errors"
+              aws s3 cp "$SUTRA_DATA/experiment.log" "$errors/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log" --only-show-errors
+              exit 1
+            fi
           else
             python -m unittest backend.test_databricks.DatabricksTests.test_workspace_delta_and_mlflow
             python -m backend.databricks_inputs verify lakehouse-dev "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT"
