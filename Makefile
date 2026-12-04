@@ -3,6 +3,7 @@
 PYTHON = .venv/bin/python
 
 setup: $(PYTHON)
+	uv pip install --python $(PYTHON) --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
 	uv pip install --python $(PYTHON) -r requirements.txt
 	pnpm --dir frontend install --frozen-lockfile
 
@@ -17,7 +18,7 @@ serve:
 	$(PYTHON) -m backend serve
 
 check:
-	$(PYTHON) -m unittest -v backend.test_research backend.test_harness backend.test_discovery
+	$(PYTHON) -m unittest -v backend.test_research backend.test_harness backend.test_discovery backend.test_threads
 	pnpm --dir frontend lint
 	pnpm --dir frontend build
 

@@ -3,7 +3,9 @@
 Compositions are spans of one edition's units in source order; a span that skips units with text
 states evidence for each gap; containment is strict, so hierarchies are acyclic, and a composition
 may belong to several. Alignments pair units of two editions in order on both sides. Candidates
-are ranked retrieval results with every score that produced the rank. Every row names its run.
+are ranked retrieval results with every score that produced the rank. Participants are chains of
+mentions, each mention a character range of one unit's text, within one edition. Every row names
+its run.
 Experiments (backend/harness.py) and the compose and parallels build stages write through this
 recorder, so both follow the same contract.
 """
@@ -21,6 +23,8 @@ OUTPUTS = {
                   "left_coverage,right_coverage,evidence",
     "alignment_pairs": "alignment,pos,left_unit,right_unit,score",
     "candidates": "query,ranking,rank,target,scores",
+    "chains": "edition_id,id,label,type,mentions,units,evidence",
+    "mentions": "edition_id,unit,start,stop,chain,text,type",
     "judgments": "subject,verdict,rationale,evidence,source",
 }
 
@@ -193,3 +197,35 @@ class Recorder:
     def key(self, cid):
         """The stable key of a composition recorded in this run."""
         return self._keys[cid]
+
+    def participants(self, edition, chains, mentions):
+        """Record an edition's participant chains and their mentions.
+
+        chains: dicts with id, label, type (or None) and evidence; mentions: (unit, start, stop,
+        chain id, text, type) where text is exactly the unit's characters [start, stop). Every
+        chain has a mention; mention and unit counts are derived here."""
+        self._edition(edition)
+        ids = [c["id"] for c in chains]
+        if len(set(ids)) != len(ids):
+            raise ContractError("Chain ids are unique within an edition")
+        texts, seen = {}, {i: set() for i in ids}
+        counts = dict.fromkeys(ids, 0)
+        rows = []
+        for unit, start, stop, chain, text, kind in mentions:
+            if self._locate(unit)[0] != edition:
+                raise ContractError(f"Mention unit {unit} is not in {edition}")
+            if chain not in counts:
+                raise ContractError(f"Mention names unknown chain {chain}")
+            if unit not in texts:
+                texts[unit] = self._db.execute("SELECT text FROM units WHERE id=?", (unit,)).fetchone()[0]
+            if not 0 <= start < stop <= len(texts[unit]) or texts[unit][start:stop] != text:
+                raise ContractError(f"Mention {text!r} is not characters {start}:{stop} of {unit}")
+            counts[chain] += 1
+            seen[chain].add(unit)
+            rows.append((self.run, edition, unit, start, stop, chain, text, kind))
+        if empty := [i for i, n in counts.items() if not n]:
+            raise ContractError(f"Chains without mentions: {empty[:5]}")
+        self._db.executemany("INSERT INTO chains VALUES(?,?,?,?,?,?,?,?)", (
+            (self.run, edition, c["id"], c["label"], c.get("type"), counts[c["id"]], len(seen[c["id"]]),
+             json.dumps(c.get("evidence") or {}, ensure_ascii=False)) for c in chains))
+        self._db.executemany("INSERT INTO mentions VALUES(?,?,?,?,?,?,?,?)", rows)

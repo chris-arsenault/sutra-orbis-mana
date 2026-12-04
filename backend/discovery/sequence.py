@@ -23,6 +23,12 @@ class Sequence:
         total = self.weights[start:stop] @ self.vectors[start:stop]
         return total / (np.linalg.norm(total) or 1.0)
 
+    def pooled_members(self, indices):
+        """Weighted mean vector of the units at these indices (a discontinuous span), normalized."""
+        indices = np.asarray(indices, dtype=int)
+        total = self.weights[indices] @ self.vectors[indices]
+        return total / (np.linalg.norm(total) or 1.0)
+
 
 def build(edition, units, vectors):
     """A sequence from unit rows (id, pos, section, text) in source order and an entity→vector map.

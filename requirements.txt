@@ -3,3 +3,9 @@ beautifulsoup4==4.15.0
 html5lib==1.1
 pypdf==7.2.0
 fonttools==4.69.1
+# English participant extraction (named entities and coreference) on the CPU; torch comes from the
+# CPU wheel index in `make setup`.
+torch==2.15.0
+stanza==1.15.1
+transformers==5.26.0
+peft==0.22.0

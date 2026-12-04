@@ -1,15 +1,16 @@
-"""Default parameters and the intrinsic and comparative discovery pipelines.
+"""Default parameters and the intrinsic, threading, porting and comparative discovery pipelines.
 
 The defaults are untuned starting points from the design; experiments override them by name,
-and the compose and parallels build stages use them as declared here. Results are written
-through a recorder (backend.harness.Recorder), which enforces the data contract.
+and the entities, threads, compose, parallels and port build stages use them as declared here.
+Results are written through a recorder (backend.recording.Recorder), which enforces the data
+contract.
 """
 
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import align, boundaries, calibration, hierarchy, lexical, ranking, signals
+from . import align, boundaries, calibration, entities, hierarchy, lexical, ranking, signals
 
 # Boundary evidence and boundary choice.
 SEGMENT = {
@@ -21,6 +22,8 @@ SEGMENT = {
     "lexical_scales": [4, 8],
     "rare_share": 0.05,              # a rare token is in 2 or more units and at most this share of them
     "section_weight": 0.0,           # source section breaks as a soft prior
+    "entity_weight": 0.0,            # participant (entity and coreference chain) persistence across the gap
+    "entity_scales": [4, 8],
     "method": "peaks",               # peaks | pelt
     "min_prominence": 1.0,           # in robust z units of the gap score
     "min_distance": 2,               # gaps between accepted peaks
@@ -32,7 +35,8 @@ SEGMENT = {
 COMPOSE = {
     "method": "agglomerate",         # agglomerate | divide
     "boundary_weight": 0.5,          # how much boundary evidence raises a merge's cost
-    "continuity_weight": 0.0,        # how much rare-token overlap lowers it
+    "continuity_weight": 0.0,        # how much continuity overlap lowers it
+    "continuity": "entities",        # entities (shared participants, where extracted; else lexical) | lexical
     "rare_share": 0.05,
     "length_weight": 0.0,            # cost growth with merged length
     "stop": 4.0,                     # stop above this multiple of the median initial merge cost
@@ -45,7 +49,8 @@ RESUME = {
     "enabled": True,
     "max_gap": 60,                   # intervening units
     "margin": 0.02,                  # similarity above every intervening segment's
-    "min_overlap": 0.1,              # rare-token Jaccard between the two parts
+    "min_overlap": 0.1,              # continuity overlap between the two parts
+    "continuity": "entities",        # entities (shared participants, where extracted; else lexical) | lexical
     "rare_share": 0.05,
     "gap_cost": 0.01,
     "top": 50,                       # candidates kept per edition
@@ -69,6 +74,27 @@ ALIGN = {
     "seed": 0,
 }
 
+# Participant extraction (backend/entities.py) over an edition's ordered units.
+ENTITIES = {
+    "block_chars": 5000,             # units of one section read together, so coreference crosses units
+}
+
+# Threads of participants through an edition.
+THREADS = {
+    "min_mentions": 3,               # mentions of the participant
+    "min_units": 2,                  # units that mention it
+    "max_share": 0.5,                # participants in more of the edition's units do not thread
+    "bridge": 2,                     # absences up to this many units stay inside a run
+    "max_gap": 40,                   # longer absences end the thread; shorter ones are its gaps
+    "min_size": 3,                   # units in a thread
+}
+
+# Porting compositions from a translation onto its aligned original.
+PORT = {
+    "origins": ["thread"],           # which of the translation's compositions are ported
+    "min_coverage": 0.5,             # share of members that must have an aligned original unit
+}
+
 
 @dataclass
 class Intrinsic:
@@ -80,12 +106,22 @@ class Intrinsic:
     nodes: list
     tops: list
     resumptions: list = field(default_factory=list)
+    continuity: dict = field(default_factory=dict)
 
 
-def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME):
+def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants=None):
+    """Segments, hierarchy and resumptions of one sequence. Participants (entities.Participants
+    over seq.units) add participant persistence to the boundary evidence and serve as continuity
+    wherever a stage asks for entities; without them, continuity is rare-token overlap."""
     vocab = lexical.Vocabulary(seq.texts) if (segment.get("lexical_weight") or segment.get("persistence_weight")
                                              or compose.get("continuity_weight") or resume.get("enabled")) else None
-    score, components = signals.evidence(seq, segment, vocab)
+
+    def continuity(params):
+        if params.get("continuity", "lexical") == "entities" and participants is not None:
+            return participants
+        return lexical.RareTokens(vocab or lexical.Vocabulary(seq.texts), params["rare_share"])
+
+    score, components = signals.evidence(seq, segment, vocab, participants)
     if segment["method"] == "pelt":
         cuts, cut_evidence = boundaries.pelt(seq, segment["penalty"], segment["min_size"])
     else:
@@ -95,12 +131,20 @@ def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME):
         cut_evidence[k] = {**cut_evidence.get(k, {}), "gap_score": _round(score[k]),
                            **{name: _round(values[k]) for name, values in components.items()}}
     segs = boundaries.segments(cuts, len(seq))
+    used = {}
     if compose["method"] == "divide":
         nodes, tops = hierarchy.divide(seq, compose)
     else:
-        nodes, tops = hierarchy.agglomerate(seq, segs, score, compose, vocab)
-    found = hierarchy.resumptions(seq, segs, resume, vocab)[: resume["top"]] if resume.get("enabled") else []
-    return Intrinsic(score, components, cuts, cut_evidence, segs, nodes, tops, found)
+        merging = continuity(compose) if compose.get("continuity_weight") else None
+        if merging:
+            used["compose"] = merging.name
+        nodes, tops = hierarchy.agglomerate(seq, segs, score, compose, merging)
+    found = []
+    if resume.get("enabled"):
+        resuming = continuity(resume)
+        used["resume"] = resuming.name
+        found = hierarchy.resumptions(seq, segs, resume, resuming)[: resume["top"]]
+    return Intrinsic(score, components, cuts, cut_evidence, segs, nodes, tops, found, used)
 
 
 def _round(value):
@@ -128,6 +172,28 @@ def record_intrinsic(recorder, seq, result, method):
         recorder.composition(seq.edition, seq.units[a:b] + seq.units[c:d], "resumption", scale="resumption",
                              gap_evidence=[{k: v for k, v in r.items() if k not in ("first", "second")}], evidence=r)
     return ids
+
+
+def record_threads(recorder, edition, units, found):
+    """Write participant threads (entities.threads) over `units`, the ids the participants index.
+    Returns composition ids in the order of `found`."""
+    ids = []
+    for t in found:
+        members, _ = entities.members_of(t, units)
+        ids.append(recorder.composition(edition, members, "thread", scale="thread", gap_evidence=t["gaps"], evidence={
+            "chains": t["chains"], "labels": t["labels"], "mentioning_units": t["mentioning_units"],
+            "runs": len(t["runs"])}))
+    return ids
+
+
+def record_port(recorder, original, source, translation, origins, ported):
+    """Write a composition ported (port.port) from a translation's composition `source` (its key)
+    onto the original edition."""
+    return recorder.composition(original, ported["units"], "port", scale="ported", gap_evidence=ported["gap_evidence"],
+                                evidence={"from": source, "translation": translation, "origins": origins,
+                                          "coverage": ported["coverage"], "unmapped": ported["unmapped"][:20],
+                                          "unmapped_count": len(ported["unmapped"]), "filled": ported["filled"][:20],
+                                          "filled_count": len(ported["filled"]), "inversions": ported["inversions"]})
 
 
 def pair_anchors(a, b, k, method):

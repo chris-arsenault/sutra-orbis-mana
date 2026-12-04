@@ -9,6 +9,7 @@ import numpy as np
 
 from . import corpus, embedding, harness
 from .embedding import SpendRefused, space, space_key
+from .recording import Recorder
 from .slices import Slice
 
 TEXTS = {"a": ["one", "two", "", "four", "five"], "b": ["uno", "dos", "tres"], "c": ["x"]}
@@ -221,9 +222,11 @@ class HarnessTests(unittest.TestCase):
         words = [f"w{i}" for i in range(300)]
         base = [" ".join(rng.choice(words, 6)) + f" Name{i // 8}" for i in range(48)]
         texts = {"x": base, "y": [" ".join(rng.choice(words, 6)) for _ in range(10)] + base[12:30]
-                 + [" ".join(rng.choice(words, 6)) for _ in range(12)], "z": [" ".join(rng.choice(words, 6)) for _ in range(40)]}
+                 + [" ".join(rng.choice(words, 6)) for _ in range(12)], "z": [" ".join(rng.choice(words, 6)) for _ in range(40)],
+                 "xo": [" ".join(rng.choice(words, 4)) for _ in range(48)]}
         for edition, rows in texts.items():
-            db.execute("INSERT INTO editions(id,work,tradition,language) VALUES(?,?,?,'en')", (edition, edition, edition))
+            db.execute("INSERT INTO editions(id,work,tradition,language) VALUES(?,?,?,?)",
+                       (edition, edition, edition, "pli" if edition == "xo" else "en"))
             for pos, text in enumerate(rows):
                 db.execute("INSERT INTO units(id,edition_id,pos,ref,text,section) VALUES(?,?,?,?,?,?)",
                            (f"{edition}/{pos}", edition, pos, str(pos), text, f"s{pos // 16}"))
@@ -234,6 +237,14 @@ class HarnessTests(unittest.TestCase):
             run = db.execute("INSERT INTO runs(stage,scope,fingerprint,params,inputs,started) VALUES('x','x','x','{}','{}','t')").lastrowid
             for stage in ("extract", "spans"):
                 db.execute("INSERT INTO materializations VALUES(?,?,?,?,?)", (stage, edition, run, "f", f"{stage}-{edition}"))
+        # x is the translation of xo, reference by reference, and its names are extracted participants.
+        db.executemany("INSERT INTO edges VALUES(?,?,'aligned edition','',NULL,'m','align','g',?)",
+                       [(f"x/{i}", f"xo/{i}", run) for i in range(48)])
+        recorder = Recorder(db, run)
+        recorder.participants("x", [{"id": k, "label": f"Name{k}"} for k in range(6)],
+                              [(f"x/{i}", len(base[i]) - len(f"Name{i // 8}"), len(base[i]), i // 8, f"Name{i // 8}", "PERSON")
+                               for i in range(48)])
+        db.execute("INSERT INTO materializations VALUES('entities','x',?,'f','entities-x')", (run,))
         db.commit()
 
         def embed(batch):
@@ -244,12 +255,12 @@ class HarnessTests(unittest.TestCase):
             return out, None
 
         free = SimpleNamespace(name="free", price=0.0, per_text=0.0, dimensions=16, batch=64, workers=1, embed=embed,
-                               languages=("en",), descriptor=lambda: {"provider": "fake", "dimensions": 16},
+                               languages=("en", "pli"), descriptor=lambda: {"provider": "fake", "dimensions": 16},
                                prepare=lambda text: text, too_long=lambda text: False)
         modules = ["smoke", "segment", "segment_distributional", "segment_continuity", "compose", "resume", "align",
-                   "order", "views", "calibrate", "rank"]
+                   "order", "views", "calibrate", "rank", "threads"]
         with patch.dict(embedding.SPACES, {"free": free}), \
-                patch.dict(harness.SLICES, {"fx": Slice("fx", "dev", ("x", "y", "z"), "")}):
+                patch.dict(harness.SLICES, {"fx": Slice("fx", "dev", ("x", "y", "z", "xo"), "")}):
             runs = {}
             for name in modules:
                 overrides = {"space": "free"}
@@ -259,6 +270,11 @@ class HarnessTests(unittest.TestCase):
                     overrides["exhaustive_k"] = 10
                 with self.subTest(name):
                     runs[name], _ = harness.execute(db, name, "fx", overrides, log=lambda *_: None)
+            stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (runs["threads"],)).fetchone()[0])
+            self.assertEqual(stats["metrics"]["x"]["threads"], 6)
+            self.assertEqual(stats["metrics"]["x>xo"]["ported"], 6)
+            self.assertEqual(stats["metrics"]["x>xo"]["agreement"]["spans"], 6)
+            self.assertEqual(stats["counts"]["compositions"], 12)
             aligned = db.execute("SELECT left_edition,right_edition FROM alignments WHERE run=?", (runs["align"],)).fetchall()
             self.assertIn(("x", "y"), [tuple(r) for r in aligned])
             stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (runs["align"],)).fetchone()[0])

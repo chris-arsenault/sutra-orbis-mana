@@ -14,7 +14,8 @@ SPACE_PARAMS = ("space",)
 
 def run(ctx):
     for edition, seq in common.sequences(ctx).items():
-        result = recipe.intrinsic(seq, ctx.params["segment"], ctx.params["compose"], {"enabled": False})
+        result = recipe.intrinsic(seq, ctx.params["segment"], ctx.params["compose"], {"enabled": False},
+                                  participants=ctx.participants(edition, seq.units))
         recipe.record_intrinsic(ctx, seq, result, ctx.params["segment"]["method"])
         tops = [(result.nodes[t].start, result.nodes[t].stop) for t in result.tops]
         reference = common.section_cuts(seq)

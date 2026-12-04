@@ -6,7 +6,8 @@ from itertools import groupby
 
 from .corpus import ROOT, artifact_path, digest
 from .embedding import active
-from .pipeline import Build, native_rows
+from .compositions import SERVED
+from .pipeline import DISCOVERY, Build, native_rows
 from .sources import EDITIONS, SOURCE_OF, SOURCES
 
 
@@ -79,10 +80,9 @@ def verify_library(db):
     nodes = {r[0] for r in db.execute("SELECT id FROM units UNION ALL SELECT id FROM spans")}
     nodes |= {f"edition/{r[0]}" for r in db.execute("SELECT id FROM editions")}
     nodes |= {f"work/{r[0]}" for r in db.execute("SELECT DISTINCT work FROM editions")}
-    nodes |= {r[0] for r in db.execute(
-        "SELECT key FROM compositions WHERE run IN (SELECT run FROM materializations WHERE stage IN ('compose','parallels'))")}
+    nodes |= {r[0] for r in db.execute(f"SELECT key FROM compositions WHERE run IN ({SERVED})")}
     # Research outputs belong to finished runs; a failed or interrupted run keeps none.
-    for table in ("compositions", "alignments", "candidates"):
+    for table in ("compositions", "alignments", "candidates", "chains"):
         if db.execute(f"SELECT 1 FROM {table} WHERE run NOT IN (SELECT id FROM runs WHERE output IS NOT NULL) LIMIT 1").fetchone():
             problems.append(f"{table} has rows of a run that did not finish")
     dangling = [
@@ -101,18 +101,17 @@ def verify_library(db):
         if (p[0] == "embed" and p[1] in awaiting and p[2] == "never built")
         or (awaiting and p[0] in ("index", "neighbors") and p[2] == "upstream will rerun")
     ]
-    # Discovery stages that have never run wait for their methods to be released for the corpus;
-    # once built, a stale discovery stage is a problem like any other.
-    discovery = [p for p in stale if p[0] in ("compose", "parallels")
-                 and (p[2] == "never built" or (p[0] == "parallels" and p[1] == "pairs"
-                                               and not db.execute("SELECT 1 FROM materializations WHERE stage='parallels'").fetchone()))]
+    # Discovery scopes that were never built wait for their methods to be released for the corpus;
+    # once built, a stale discovery scope is a problem like any other.
+    built = {(r[0], r[1]) for r in db.execute("SELECT stage,scope FROM materializations")}
+    discovery = [p for p in stale if p[0] in DISCOVERY and (p[0], p[1]) not in built]
     pending += discovery
     problems += [f"stale {stage} {scope}: {reason}" for stage, scope, reason in stale if (stage, scope, reason) not in pending]
     print(f"{sum(totals.values()):,} readable native records across {len(totals)} traditions")
     if awaiting:
         print(f"{len(awaiting)} editions in {active().name}'s languages await embedding; their index coverage is not checked")
     if discovery:
-        print(f"{len(discovery)} discovery stages (compose, parallels) have never run on this corpus")
+        print(f"{len(discovery)} discovery stage scopes ({', '.join(DISCOVERY)}) have never been built")
     if problems:
         print(f"{len(problems)} problems:")
         for p in problems[:200]:

@@ -109,6 +109,17 @@ export interface CompositionDetail extends CompositionSummary {
   run: number;
   parallels: Parallel[];
 }
+export interface Participant {
+  edition_id: string;
+  id: number;
+  label: string;
+  type: string | null;
+  mentions: number;
+  units: number;
+  here: string;
+  unit: string;
+  via: string | null;
+}
 export interface AlignmentPair {
   pos: number;
   score: number | null;

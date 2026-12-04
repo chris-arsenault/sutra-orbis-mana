@@ -120,6 +120,8 @@ def api(db, path, q):
         )
     if path == "/api/compositions":
         return compositions.containing(db, q["unit"])
+    if path == "/api/participants":
+        return compositions.participants(db, q["unit"])
     if path == "/api/composition":
         return compositions.describe(db, key)
     if path == "/api/alignment":

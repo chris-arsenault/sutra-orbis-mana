@@ -49,6 +49,30 @@ def alignment_edges(db, editions):
     return edges
 
 
+def aligned_units(db, source, target):
+    """Units of edition `source` mapped to the units of edition `target` that share their native
+    reference ('aligned edition' edges, stored in one direction), in target order."""
+    mapping = defaultdict(list)
+    for a, b in db.execute("""SELECT e.src,e.dst FROM edges e JOIN units s ON s.id=e.src JOIN units d ON d.id=e.dst
+            WHERE e.kind='aligned edition' AND s.edition_id=? AND d.edition_id=? ORDER BY d.pos""", (source, target)):
+        mapping[a].append(b)
+    for b, a in db.execute("""SELECT e.src,e.dst FROM edges e JOIN units s ON s.id=e.src JOIN units d ON d.id=e.dst
+            WHERE e.kind='aligned edition' AND s.edition_id=? AND d.edition_id=? ORDER BY s.pos""", (target, source)):
+        mapping[a].append(b)
+    return dict(mapping)
+
+
+def counterparts(db):
+    """Edition pairs joined by 'aligned edition' edges, as {edition: {other editions}}."""
+    pairs = defaultdict(set)
+    for a, b in db.execute("""SELECT DISTINCT s.edition_id,d.edition_id FROM edges e JOIN units s ON s.id=e.src
+            JOIN units d ON d.id=e.dst WHERE e.kind='aligned edition'"""):
+        if a != b:
+            pairs[a].add(b)
+            pairs[b].add(a)
+    return pairs
+
+
 def candidates(db, index, kind):
     """Indexed entities of one kind with their edition, work and tradition."""
     if kind == "unit":

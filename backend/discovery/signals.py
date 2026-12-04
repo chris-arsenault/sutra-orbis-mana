@@ -98,11 +98,13 @@ def section_changes(seq):
     return np.array([float(a != b) for a, b in zip(seq.sections, seq.sections[1:])])
 
 
-def evidence(seq, params, vocab=None):
+def evidence(seq, params, vocab=None, participants=None):
     """Every configured signal at every scale, standardized, plus the combined gap score.
 
-    Returns (score per gap, {name: standardized array}). A gap's score is the weighted mean of
-    the available standardized signals; a gap with none has score nan."""
+    Participant persistence (entities.Participants over the sequence's units) joins when
+    params["entity_weight"] is set and participants are given. Returns (score per gap,
+    {name: standardized array}). A gap's score is the weighted mean of the available standardized
+    signals; a gap with none has score nan."""
     components, weights = {}, {}
     fn = {"centroid": centroid, "pairwise": pairwise, "energy": energy, "mmd": mmd, "adjacent": adjacent}
     scales = [1] if params["signal"] == "adjacent" else params["scales"]
@@ -119,6 +121,10 @@ def evidence(seq, params, vocab=None):
                 rare = vocab.rare(params["rare_share"])
                 components[f"persistence@{w}"] = standardize(lexical.persistence(vocab, w, rare))
                 weights[f"persistence@{w}"] = params["persistence_weight"] / len(params["lexical_scales"])
+    if params.get("entity_weight") and participants is not None:
+        for w in params["entity_scales"]:
+            components[f"entities@{w}"] = standardize(participants.persistence(w))
+            weights[f"entities@{w}"] = params["entity_weight"] / len(params["entity_scales"])
     if params.get("section_weight"):
         components["section"] = section_changes(seq)
         weights["section"] = params["section_weight"]

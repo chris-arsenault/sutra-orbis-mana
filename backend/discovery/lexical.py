@@ -42,6 +42,31 @@ def overlap(a, b):
     return len(a & b) / len(a | b) if a or b else 0.0
 
 
+class RareTokens:
+    """Continuity evidence from rare tokens shared across spans; the lexical counterpart of
+    entities.Participants, with the same methods, indexed like the sequence's units."""
+
+    name = "lexical"
+
+    def __init__(self, vocab, share):
+        self.vocab, self.rare = vocab, vocab.rare(share)
+
+    def types(self, start, stop):
+        return self.vocab.types(start, stop, self.rare)
+
+    def at(self, indices):
+        return {t for i in indices for t in self.vocab.counts[i] if t in self.rare}
+
+    def overlap(self, a, b):
+        return overlap(a, b)
+
+    def persistence(self, w):
+        return persistence(self.vocab, w, self.rare)
+
+    def describe(self, shared, top=12):
+        return sorted(shared, key=lambda t: (-self.vocab.idf[t], t))[:top]
+
+
 def _windows(n, w):
     """For each gap g = 1..n-1, the left [max(0,g-w), g) and right [g, min(n,g+w)) ranges."""
     for g in range(1, n):

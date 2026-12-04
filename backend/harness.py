@@ -28,6 +28,8 @@ import numpy as np
 
 from .discovery.sequence import build as build_sequence
 from .embedding import Budget, edition_vectors, space, space_key, text_vectors
+from .entities import load as load_participants
+from .graph import aligned_units
 from .pipeline import fingerprint, now
 from .recording import ContractError, Recorder, discard, outputs
 from .slices import SLICES
@@ -90,6 +92,24 @@ class Context(Recorder):
             WHERE s.edition_id=? AND s.kind='window' ORDER BY m.span,m.pos""", (edition,))
         windows = [(span, [(u, p) for _, u, p in group]) for span, group in groupby(rows, lambda r: r[0])]
         return [(span, [u for u, _ in members]) for span, members in sorted(windows, key=lambda w: w[1][0][1])]
+
+    def participants(self, edition, units=None):
+        """The edition's participants from its materialized entities stage, indexed by `units`
+        (default: the ids of its units with text, in order), or None when it has none."""
+        self._edition(edition)
+        row = self._db.execute("SELECT run FROM materializations WHERE stage='entities' AND scope=?",
+                               (edition,)).fetchone()
+        if not row:
+            return None
+        if units is None:
+            units = [u["id"] for u in self.units(edition) if u["text"].strip()]
+        return load_participants(self._db, row[0], edition, units)
+
+    def aligned(self, source, target):
+        """Units of `source` mapped to the units of `target` that share their native reference."""
+        self._edition(source)
+        self._edition(target)
+        return aligned_units(self._db, source, target)
 
     def space(self, spec):
         resolved = space(spec)
@@ -160,6 +180,11 @@ def slice_inputs(db, slice_):
         if not all(outputs_):
             raise ContractError(f"Build extract and spans for {edition} before experimenting on it")
         inputs[edition] = [o[0] for o in outputs_]
+        # Participants are an input only where they were extracted.
+        extracted = db.execute("SELECT output FROM materializations WHERE stage='entities' AND scope=?",
+                               (edition,)).fetchone()
+        if extracted:
+            inputs[edition].append(extracted[0])
     return inputs
 
 

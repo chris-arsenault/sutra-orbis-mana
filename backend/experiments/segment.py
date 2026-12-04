@@ -15,7 +15,7 @@ SPACE_PARAMS = ("space",)
 
 def segment(ctx, params):
     for edition, seq in common.sequences(ctx).items():
-        score, components = signals.evidence(seq, params)
+        score, components = signals.evidence(seq, params, participants=ctx.participants(edition, seq.units))
         if params["method"] == "pelt":
             cuts, details = boundaries.pelt(seq, params["penalty"], params["min_size"])
         else:

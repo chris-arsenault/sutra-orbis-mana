@@ -207,6 +207,16 @@
       "Metrics": "Precision, diversity, source-grounded alignment, differences, limitations and corpus coverage",
       "Question": "Does the complete system discover useful unexpected parallels?",
       "Status": "Planned"
+    },
+    {
+      "Experiment ID": "COMP-03",
+      "Question": "Do participant threads computed on a translation give coherent spans of the original when ported through the reference alignment?",
+      "Baseline": "Contiguous segments; rare-token resumption",
+      "Candidate methods": "Entity recognition and coreference on the English translation; threads following one participant with bridged short absences and recorded longer ones; port to the aligned original in native order; pooled original vectors",
+      "Evaluation and controls": "Same-size random original spans as control for translation-original vector agreement; inspect unmapped, filled and reordered units; name-masked comparison",
+      "Metrics": "Thread size distribution, port coverage, inversions, translation-original pooled cosine against controls",
+      "Recipe and parameters": "backend/experiments/threads.py; recipe.THREADS, recipe.PORT",
+      "Status": "Planned"
     }
   ]
 }

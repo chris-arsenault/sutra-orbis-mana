@@ -5,6 +5,7 @@ import {
   type CompositionSummary,
   type Open,
   type Parallel,
+  type Participant,
   useResource,
 } from "../data/api";
 import { Resource } from "./SharedUI";
@@ -27,6 +28,43 @@ function Summary({ c, open }: { c: CompositionSummary; open: Open }) {
   );
 }
 
+/** Participants (entity and coreference chains) mentioned in a unit, read from its own edition
+ * or, for an original, from the aligned translation units. */
+function Participants({ unit, open }: { unit: string; open: Open }) {
+  const query = useResource<Participant[]>("/participants", { unit });
+  return (
+    <Resource query={query}>
+      {(items) =>
+        items.length ? (
+          <>
+            <h3>Participants</h3>
+            <ul className="edges">
+              {items.map((p) => (
+                <li key={p.edition_id + p.id + p.unit}>
+                  <span className="eyebrow">
+                    {p.type ?? "participant"} · {p.mentions} mentions in {p.units} passages
+                    {p.via ? ` · through the aligned ${p.via} passage` : ""}
+                  </span>
+                  <strong>{p.label}</strong>
+                  <small>
+                    here: {p.here}
+                    {p.via && (
+                      <>
+                        {" "}
+                        · <button onClick={() => open(p.unit)}>{p.unit}</button>
+                      </>
+                    )}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null
+      }
+    </Resource>
+  );
+}
+
 /** Computed compositions that include a unit, smallest first. */
 export function Containing({ unit, open }: { unit: string; open: Open }) {
   const query = useResource<CompositionSummary[]>("/compositions", { unit });
@@ -34,9 +72,11 @@ export function Containing({ unit, open }: { unit: string; open: Open }) {
     <section>
       <h2>Computed compositions</h2>
       <p className="muted">
-        Spans found from the text itself by boundary detection, hierarchical merging, resumption or
-        alignment with another edition. Each lists the methods that produced it.
+        Spans found from the text itself by boundary detection, hierarchical merging, resumption,
+        participant threads, alignment with another edition, or carried over from an aligned
+        translation. Each lists the methods that produced it.
       </p>
+      <Participants unit={unit} open={open} />
       <Resource query={query}>
         {(items) =>
           items.length ? (
@@ -149,15 +189,52 @@ function Alignment({ p, open }: { p: Parallel; open: Open }) {
 }
 
 /** A computed composition: how it was found, where it sits, and what it aligns with. */
+interface ThreadEvidence {
+  labels: string[];
+  runs: number;
+}
+interface PortEvidence {
+  from: string;
+  translation: string;
+  coverage: number;
+  filled_count: number;
+  unmapped_count: number;
+  inversions: number;
+}
+
+/** Which participants a thread follows, and which translation composition a ported span came from. */
+function Provenance({ c, open }: { c: CompositionDetail; open: Open }) {
+  const thread = c.evidence.thread as ThreadEvidence | undefined;
+  const ported = c.evidence.port as PortEvidence | undefined;
+  return (
+    <>
+      <p>
+        {c.origins.join(", ")} · {c.scale ?? "composition"} · {c.size} units · {c.stage?.stage} run{" "}
+        {c.run}
+      </p>
+      {thread && (
+        <p>
+          Follows {thread.labels.join(", ")} through {thread.runs} stretches of the text.
+        </p>
+      )}
+      {ported && (
+        <p>
+          Carried over from <button onClick={() => open(ported.from)}>a composition</button> of{" "}
+          {ported.translation} through the shared references · {fixed(ported.coverage, 2)} of its
+          passages aligned · {ported.filled_count} unaligned passages filled in ·{" "}
+          {ported.unmapped_count} without a counterpart · {ported.inversions} order inversions
+        </p>
+      )}
+    </>
+  );
+}
+
 export function CompositionPanel({ c, open }: { c: CompositionDetail; open: Open }) {
   const [shown, setShown] = useState<string>("");
   return (
     <section>
       <h2>How this span was computed</h2>
-      <p>
-        {c.origins.join(", ")} · {c.scale ?? "composition"} · {c.size} units · {c.stage?.stage} run{" "}
-        {c.run}
-      </p>
+      <Provenance c={c} open={open} />
       {c.gaps.length > 0 && (
         <details open>
           <summary>Omitted text · {c.gaps.length} gaps</summary>

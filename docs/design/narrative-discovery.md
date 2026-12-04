@@ -58,6 +58,19 @@ Initialize with native units or local segments. Implement adjacent-only agglomer
 
 Noncontiguous resumption is a separate candidate process: retrieve within-edition candidate episodes, score referential/temporal/causal continuation, contextual framing and gap cost; require independent evidence beyond shared topic. Record omitted ranges, alternative links and source IDs. Test interruptions, embedded discourse and false topical joins. Unproven links remain hypotheses.
 
+### Participant threads and translated originals
+
+Entity recognition and coreference run locally on English text (`backend/entities.py`). Coreference resolves within blocks of consecutive passages of one source section. Chains of different blocks join when they share a proper name; that shared name is recorded as the evidence for the join. Each mention is a character range of one passage. Participant chains act as continuity evidence beside shared rare tokens:
+- persistence across a gap is boundary evidence;
+- shared participants lower a merge's cost;
+- shared participants are the independent evidence a resumption needs.
+
+A chain's weight falls with the share of passages it appears in, so a participant present throughout says little about boundaries.
+
+A thread follows one participant through an edition. Short absences stay inside the thread. Longer absences become recorded gaps, and the longest end the thread. Participants present in most of the edition do not thread.
+
+Advanced functions read English, so other languages are handled through translation. A thread found in a translation is ported onto the original edition through the shared native references. The ported span keeps the original's own order. Original passages without any translation counterpart fill the span when they fall inside one continuous stretch. Passages whose counterparts lie outside the thread become gaps that state why. The ported span is then vectorized from the original's own passages.
+
 ## 6. Independent comparative discovery
 
 Use ANN retrieval on native units, mechanical windows and multiple discovered scales. Retrieve top-k with target work/tradition diversity where appropriate; reciprocal neighbors are a confidence signal, not a hard requirement. Calibrate raw cosine with local density/hubness correction (CSLS, neighborhood percentile or margin), and downweight ubiquitous language; retain raw scores. Separate translations, shared textual families and near duplicates from other candidates; do not infer independent origins from tradition IDs.
@@ -103,7 +116,7 @@ These are research starting points, not evidence that a technique will work for 
 
 ## 9. Experimental design and tuning
 
-Use `docs/design/narrative-experiments.dataset.json` (17 seeded experiments). Record model/recipe, run IDs, parameters, scope, evidence, observed results, failure analysis and decision. Preserve unsuccessful runs; add experiments when warranted. Start with authorized representative development slices, then held-out works/translation families and broader corpus. No tuning on the final holdout. Evaluation-only judgments may come from agent source review or established scholarly evidence; no annotated discovery corpus.
+Use `docs/design/narrative-experiments.dataset.json`. Record model/recipe, run IDs, parameters, scope, evidence, observed results, failure analysis and decision. Preserve unsuccessful runs; add experiments when warranted. Start with authorized representative development slices, then held-out works/translation families and broader corpus. No tuning on the final holdout. Evaluation-only judgments may come from agent source review or established scholarly evidence; no annotated discovery corpus.
 
 Controls include known parallels for sanity only, near-duplicates, topical-but-structurally-different hard negatives, boundary perturbation, shuffled order, name masking, insertion/deletion and translation stability. Synthetic controls alone are insufficient. Review stratified/random top- and lower-ranked candidates, report denominators, false positives, diversity and novelty relative to available evidence, not claims of first discovery. Evaluate across genres and lengths; avoid textual family leakage.
 
@@ -125,9 +138,10 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 | --- | --- | --- |
 | SEG-01 | Multiscale semantic change points | `segment` |
 | SEG-02 | Distributional versus centroid context | `segment_distributional` |
-| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token persistence, source divisions as a prior) |
+| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token and participant persistence, source divisions as a prior) |
 | COMP-01 | Ordered hierarchical composition | `compose` |
-| COMP-02 | Discontinuous resumption | `resume` |
+| COMP-02 | Discontinuous resumption | `resume` (shared participants where extracted, else rare tokens) |
+| COMP-03 | Participant threads ported to originals | `threads` |
 | REP-01 | Direct versus pooled span embeddings | `views` (direct embedding with `direct_space`) |
 | ALIGN-01 | Independent cross-text discovery | `align` (pruning recall with `exhaustive_k`) |
 | ALIGN-02 | Sequence matching versus topical similarity | `order` |
@@ -141,7 +155,7 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 | SYS-01 | Source-scoped iteration and cache reuse | `smoke`; stage reuse and pruning in `backend/test_discovery.py` |
 | EVAL-01 | End-to-end discovery quality | `evaluate` (evaluation role) |
 
-REP-03, REP-04, DIFF-01 and the model-adjudicated part of SEG-03 need a text-generation or entailment model reading source passages. The project sends corpus text out only for embedding, so these wait for a decision on such a model. ML-01 starts only when measured failures justify training.
+Speaker and connective signals are not extracted yet. REP-03, REP-04, DIFF-01 and the model-adjudicated part of SEG-03 need a text-generation or entailment model reading source passages. The project sends corpus text out only for embedding, so these wait for a decision on such a model. ML-01 starts only when measured failures justify training.
 
 ## 10. Delivery and acceptance
 

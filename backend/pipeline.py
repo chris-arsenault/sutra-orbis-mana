@@ -9,6 +9,12 @@ Stages and their scopes:
   structure  edition   containment, order and membership edges
   align      group     aligned-witness edges for editions sharing a native reference system
   neighbors  kind      cross-tradition semantic neighbors for units and windows
+  entities   edition   participant chains (named entities and coreference) of an edition the
+                       extractor reads, when it or an edition aligned with it is embedded
+  threads    edition   compositions following one participant through the edition
+  compose    edition   segments, hierarchy and resumptions of an embedded edition
+  parallels  pair      calibrated local alignments between two embedded editions
+  port       pair      a translation's threads carried onto its aligned original edition
 
 A stage's fingerprint hashes its parameters and the output digests of the stages it reads. It
 reruns when the fingerprint differs from the one materialized. An upstream rerun that reproduces
@@ -30,24 +36,39 @@ from pathlib import Path
 from . import graph
 from .corpus import artifact_path, digest, download
 from .discovery import recipe as discovery
+from .discovery.entities import threads as find_threads
+from .discovery.port import port as port_composition
 from .discovery.sequence import build as build_sequence
+from .entities import Stanza, load as load_participants, participants as extract_participants
 from .embedding import (Budget, Index, active, edition_inputs, edition_vectors, embed_missing, estimate, recipe,
                         space_key)
 from .recording import Recorder, discard, outputs
 from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, windows
 from .spans import edition_spans
 
-STAGES = ("extract", "spans", "embed", "index", "structure", "align", "neighbors", "compose", "parallels")
+STAGES = ("extract", "spans", "embed", "index", "structure", "align", "neighbors", "entities", "threads", "compose",
+          "parallels", "port")
+DISCOVERY = ("entities", "threads", "compose", "parallels", "port")
 PARALLEL = "computed parallel"
 
 
-def discovery_digest():
-    """sha256 over the discovery methods and the recording contract the compose and parallels stages run."""
-    here = Path(__file__).parent
+def _digest(paths):
     h = hashlib.sha256()
-    for path in sorted([*(here / "discovery").glob("*.py"), here / "recording.py", here / "research.py"]):
+    for path in sorted(paths):
         h.update(path.name.encode() + b"\0" + path.read_bytes())
     return h.hexdigest()
+
+
+def discovery_digest():
+    """sha256 over the discovery methods and the recording contract the discovery stages run."""
+    here = Path(__file__).parent
+    return _digest([*(here / "discovery").glob("*.py"), here / "recording.py", here / "research.py"])
+
+
+def extraction_digest():
+    """sha256 over the participant extraction and the recording contract."""
+    here = Path(__file__).parent
+    return _digest([here / "entities.py", here / "recording.py"])
 KINDS = ("unit", "window")
 
 
@@ -74,9 +95,10 @@ def native_rows(edition, raw):
 
 class Build:
     def __init__(self, db, editions=None, stages=STAGES, force=False, dry_run=False, log=print,
-                 spend_limit=None, space=None):
+                 spend_limit=None, space=None, extractor=None):
         self.db = db
         self.space = space or active()
+        self.extractor = extractor or Stanza()
         self.budget = Budget(db, spend_limit)
         self.paid = {"tokens": 0, "texts": 0}
         self.selected = sorted(editions) if editions is not None else sorted(EDITIONS)
@@ -383,8 +405,62 @@ class Build:
             return fingerprint(recorded), {**stats, **{t: len(r) for t, r in recorded.items() if r}}
         return run_
 
+    def drop(self, stage, scope):
+        """Remove a materialized scope with its outputs and edges."""
+        current = self.materialized.pop((stage, scope), None)
+        if current:
+            discard(self.db, current["run"])
+        self.db.execute("DELETE FROM edges WHERE stage=? AND scope=?", (stage, scope))
+        self.db.execute("DELETE FROM materializations WHERE stage=? AND scope=?", (stage, scope))
+
+    def texted(self, edition):
+        return [r[0] for r in self.db.execute(
+            "SELECT id FROM units WHERE edition_id=? AND trim(text)!='' ORDER BY pos", (edition,))]
+
+    def participants(self, edition, units):
+        """The edition's materialized participants indexed by `units`, or None without them."""
+        current = self.materialized.get(("entities", edition))
+        return load_participants(self.db, current["run"], edition, units) if current else None
+
+    def readable(self, edition, embedded, counterparts):
+        """Whether the entities stage covers an edition: the extractor reads its language, and the
+        edition or one aligned with it is embedded, so its compositions can be vectorized."""
+        return (EDITIONS[edition].language in self.extractor.languages
+                and (edition in embedded or bool(counterparts.get(edition, set()) & set(embedded))))
+
+    def entities(self, edition):
+        """Participant chains and mentions of one edition."""
+        params = {"extractor": self.extractor.descriptor(), "entities": discovery.ENTITIES, "code": extraction_digest()}
+
+        def work(recorder):
+            units = [dict(r) for r in self.db.execute(
+                "SELECT id,section,text FROM units WHERE edition_id=? ORDER BY pos", (edition,))]
+            chains, mentions, stats = extract_participants(units, self.extractor, discovery.ENTITIES["block_chars"])
+            recorder.participants(edition, chains, mentions)
+            return stats
+
+        return self.run("entities", edition, params, {"units": self.output("extract", edition)},
+                        self.replace("entities", edition, work), upstream=[("extract", edition)])
+
+    def threads(self, edition):
+        """Compositions following each sufficiently present participant through the edition."""
+        if not self.output("entities", edition) and ("entities", edition) not in self.pending:
+            return False
+        params = {"threads": discovery.THREADS, "code": discovery_digest()}
+
+        def work(recorder):
+            units = self.texted(edition)
+            found = find_threads(self.participants(edition, units), discovery.THREADS)
+            discovery.record_threads(recorder, edition, units, found)
+            return {"units": len(units), "threads": len(found)}
+
+        return self.run("threads", edition, params,
+                        {"units": self.output("extract", edition), "entities": self.output("entities", edition)},
+                        self.replace("threads", edition, work), upstream=[("extract", edition), ("entities", edition)])
+
     def compose(self, edition, embedded):
-        """Segments, hierarchy and resumption candidates of one embedded edition."""
+        """Segments, hierarchy and resumption candidates of one embedded edition, with its
+        participants as continuity evidence where they were extracted."""
         if edition not in embedded:
             return False
         params = {"segment": discovery.SEGMENT, "compose": discovery.COMPOSE, "resume": discovery.RESUME,
@@ -392,13 +468,77 @@ class Build:
 
         def work(recorder):
             seq = self.sequence(edition)
-            result = discovery.intrinsic(seq)
+            result = discovery.intrinsic(seq, participants=self.participants(edition, seq.units))
             discovery.record_intrinsic(recorder, seq, result, discovery.SEGMENT["method"])
             return {"units": len(seq), "segments": len(result.segments), "top nodes": len(result.tops),
-                    "resumptions": len(result.resumptions)}
+                    "resumptions": len(result.resumptions), "continuity": result.continuity}
 
-        return self.run("compose", edition, params, {"units": self.output("extract", edition), "vectors": embedded[edition]},
-                        self.replace("compose", edition, work), upstream=[("extract", edition), ("embed", edition)])
+        inputs = {"units": self.output("extract", edition), "vectors": embedded[edition],
+                  "entities": self.output("entities", edition)}
+        return self.run("compose", edition, params, inputs, self.replace("compose", edition, work),
+                        upstream=[("extract", edition), ("embed", edition), ("entities", edition)])
+
+    def sources(self, edition, origins):
+        """A translation's materialized compositions with any of these origins, as (key, origins,
+        members, {gap index: evidence})."""
+        runs = [self.materialized[(stage, edition)]["run"] for stage in ("threads", "compose")
+                if (stage, edition) in self.materialized]
+        out = []
+        for run in runs:
+            for row in self.db.execute("SELECT id,key,origins,gaps FROM compositions WHERE run=? ORDER BY first,last",
+                                       (run,)):
+                kinds = json.loads(row["origins"])
+                if not set(kinds) & set(origins):
+                    continue
+                members = [r[0] for r in self.db.execute(
+                    "SELECT unit FROM composition_members WHERE run=? AND composition=? ORDER BY pos", (run, row["id"]))]
+                index = {u: i for i, u in enumerate(members)}
+                gaps = {index[g["after"]]: g["evidence"] for g in json.loads(row["gaps"])}
+                out.append((row["key"], kinds, members, gaps))
+        return out
+
+    def port(self, translations, counterparts, selected):
+        """Carry each translation's threads onto every edition in another language aligned with it
+        by native reference. Pairs touching a selected edition run; pairs whose translation no
+        longer qualifies are removed."""
+        if "port" not in self.stages:
+            return False
+        scopes = {f"{t}>{o}": (t, o) for t in translations for o in sorted(counterparts.get(t, ()))
+                  if EDITIONS.get(o) and EDITIONS[o].language != EDITIONS[t].language}
+        gone = [s for (stage, s) in list(self.materialized) if stage == "port" and s not in scopes]
+        if gone and not self.dry_run:
+            with self.db:
+                for scope in gone:
+                    self.drop("port", scope)
+        self.plan += [("prune", f"port {s}", "the translation no longer qualifies") for s in gone]
+        params = {"port": discovery.PORT, "code": discovery_digest()}
+        ran = False
+        for scope, (t, o) in sorted(scopes.items()):
+            if not ({t, o} & selected) or not any(self.output(s, t) or (s, t) in self.pending
+                                                   for s in ("threads", "compose")):
+                continue
+
+            def work(recorder, t=t, o=o):
+                mapping = graph.aligned_units(self.db, t, o)
+                aligned = {u for targets in mapping.values() for u in targets}
+                texted = [tuple(r) for r in self.db.execute(
+                    "SELECT pos,id FROM units WHERE edition_id=? AND trim(text)!='' ORDER BY pos", (o,))]
+                ported = skipped = 0
+                for key, kinds, members, gaps in self.sources(t, discovery.PORT["origins"]):
+                    found = port_composition(members, gaps, mapping, aligned, texted, discovery.PORT["min_coverage"])
+                    if found is None:
+                        skipped += 1
+                        continue
+                    discovery.record_port(recorder, o, key, t, kinds, found)
+                    ported += 1
+                return {"ported": ported, "below coverage": skipped, "aligned units": len(mapping)}
+
+            key = alignment(EDITIONS[t])
+            inputs = {"threads": self.output("threads", t), "compose": self.output("compose", t),
+                      "align": self.output("align", key) if key else None, "original": self.output("extract", o)}
+            ran |= self.run("port", scope, params, inputs, self.replace("port", scope, work),
+                            upstream=[("threads", t), ("compose", t), ("align", key), ("extract", o)])
+        return ran
 
     def anchor_pairs(self):
         """Neighbor edges between units and windows of two editions, grouped by edition pair, as
@@ -440,10 +580,7 @@ class Build:
         if gone and not self.dry_run:
             with self.db:
                 for scope in gone:
-                    discard(self.db, self.materialized[("parallels", scope)]["run"])
-                    self.db.execute("DELETE FROM edges WHERE stage='parallels' AND scope=?", (scope,))
-                    self.db.execute("DELETE FROM materializations WHERE stage='parallels' AND scope=?", (scope,))
-                    del self.materialized[("parallels", scope)]
+                    self.drop("parallels", scope)
         self.plan += [("prune", f"parallels {s}", "the pair no longer has enough anchors") for s in gone]
         ran = False
         for scope, (a, b) in sorted(scopes.items()):
@@ -488,11 +625,11 @@ class Build:
                     self.db.execute("DELETE FROM editions WHERE id=?", (e,))
                     self.db.execute("DELETE FROM inputs WHERE edition_id=?", (e,))
                     self.db.execute("DELETE FROM edges WHERE stage='structure' AND scope=?", (e,))
-                    compose = self.materialized.get(("compose", e))
-                    if compose:
-                        discard(self.db, compose["run"])
+                    for stage, scope in list(self.materialized):
+                        if stage in DISCOVERY and e in scope.replace("~", ">").split(">"):
+                            self.drop(stage, scope)
                     self.db.execute(
-                        "DELETE FROM materializations WHERE scope=? AND stage IN ('extract','spans','embed','structure','compose')",
+                        "DELETE FROM materializations WHERE scope=? AND stage IN ('extract','spans','embed','structure')",
                         (e,),
                     )
                 for stage, scope in orphans:
@@ -526,12 +663,20 @@ class Build:
                 self.align(key, members)
         for kind in KINDS:
             self.neighbors(kind)
-        if {"compose", "parallels"} & set(self.stages):
+        if set(DISCOVERY) & set(self.stages):
             embedded = self.embedded()
+            counterparts = graph.counterparts(self.db)
+            readable = [e for e in EDITIONS if self.readable(e, embedded, counterparts)]
+            for e in readable:
+                if e in ready:
+                    self.entities(e)
+            for e in readable:
+                if e in ready:
+                    self.threads(e)
             for e in ready:
-                if "compose" in self.stages:
-                    self.compose(e, embedded)
+                self.compose(e, embedded)
             self.parallels(embedded)
+            self.port(readable, counterparts, set(ready))
         return self
 
 

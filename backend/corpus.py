@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS alignment_pairs(run INTEGER NOT NULL, alignment INTEG
 CREATE TABLE IF NOT EXISTS candidates(run INTEGER NOT NULL REFERENCES runs, query TEXT NOT NULL,
  ranking TEXT NOT NULL DEFAULT '', rank INTEGER NOT NULL, target TEXT NOT NULL, scores TEXT NOT NULL,
  PRIMARY KEY(run,query,ranking,rank));
+CREATE TABLE IF NOT EXISTS chains(run INTEGER NOT NULL REFERENCES runs, edition_id TEXT NOT NULL, id INTEGER NOT NULL,
+ label TEXT NOT NULL, type TEXT, mentions INTEGER NOT NULL, units INTEGER NOT NULL, evidence TEXT NOT NULL,
+ PRIMARY KEY(run,edition_id,id));
+CREATE TABLE IF NOT EXISTS mentions(run INTEGER NOT NULL REFERENCES runs, edition_id TEXT NOT NULL, unit TEXT NOT NULL,
+ start INTEGER NOT NULL, stop INTEGER NOT NULL, chain INTEGER NOT NULL, text TEXT NOT NULL, type TEXT,
+ PRIMARY KEY(run,unit,start,stop,chain));
 CREATE TABLE IF NOT EXISTS judgments(id INTEGER PRIMARY KEY, subject TEXT NOT NULL, verdict TEXT NOT NULL,
  rationale TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL, run INTEGER REFERENCES runs, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spend(at TEXT NOT NULL, space TEXT NOT NULL, language TEXT, texts INTEGER NOT NULL,
@@ -107,6 +113,8 @@ CREATE INDEX IF NOT EXISTS compositions_by_key ON compositions(key,run);
 CREATE INDEX IF NOT EXISTS compositions_by_edition ON compositions(run,edition_id,first);
 CREATE INDEX IF NOT EXISTS composition_units ON composition_members(unit,run);
 CREATE INDEX IF NOT EXISTS alignments_by_edition ON alignments(left_edition,right_edition,run);
+CREATE INDEX IF NOT EXISTS mentions_by_unit ON mentions(unit,run);
+CREATE INDEX IF NOT EXISTS mentions_by_chain ON mentions(run,edition_id,chain);
 """
 
 

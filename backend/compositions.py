@@ -1,12 +1,13 @@
-"""Computed compositions and alignments as the application serves them.
+"""Computed compositions, alignments and participants as the application serves them.
 
-The served rows are those of the runs the compose and parallels stages last materialized;
-experiment runs stay in the research tables and are read through the harness.
+The served rows are those of the runs the discovery stages last materialized; experiment runs
+stay in the research tables and are read through the harness.
 """
 
 import json
 
-SERVED = "SELECT run FROM materializations WHERE stage IN ('compose','parallels')"
+SERVED = "SELECT run FROM materializations WHERE stage IN ('threads','compose','parallels','port')"
+PARTICIPANTS = "SELECT run FROM materializations WHERE stage='entities'"
 
 
 def locate(db, key):
@@ -97,6 +98,30 @@ def alignment(db, run, aid):
             "left": keys["left"][0] if keys["left"] else None, "right": keys["right"][0] if keys["right"] else None,
             "raw": row["raw"], "normalized": row["normalized"], "coverage": [row["left_coverage"], row["right_coverage"]],
             "evidence": json.loads(row["evidence"]), "pairs": pairs}
+
+
+def participants(db, unit):
+    """Participant chains mentioned in a unit, from its own edition's extraction or, for an edition
+    without one, from the units aligned with it in editions that have one."""
+    from .graph import aligned_units
+
+    edition = db.execute("SELECT edition_id FROM units WHERE id=?", (unit,)).fetchone()
+    if not edition:
+        raise KeyError(f"Unknown unit {unit}")
+    sources = [(unit, None)]
+    if not db.execute(f"SELECT 1 FROM mentions WHERE unit=? AND run IN ({PARTICIPANTS}) LIMIT 1", (unit,)).fetchone():
+        extracted = [r[0] for r in db.execute(
+            "SELECT scope FROM materializations WHERE stage='entities' AND scope!=?", (edition[0],))]
+        sources = [(t, other) for other in extracted for t in aligned_units(db, edition[0], other).get(unit, ())]
+    out = []
+    for source, via in sources:
+        rows = db.execute(f"""SELECT c.edition_id,c.id,c.label,c.type,c.mentions,c.units,
+            group_concat(m.text, ' | ') AS here FROM mentions m
+            JOIN chains c ON c.run=m.run AND c.edition_id=m.edition_id AND c.id=m.chain
+            WHERE m.unit=? AND m.run IN ({PARTICIPANTS}) GROUP BY c.edition_id,c.id ORDER BY c.units DESC""",
+                          (source,))
+        out += [{**dict(r), "unit": source, "via": via} for r in rows]
+    return out
 
 
 def label(db, key):
