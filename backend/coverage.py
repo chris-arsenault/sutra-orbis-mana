@@ -82,7 +82,8 @@ def verify_library(db):
     nodes |= {f"work/{r[0]}" for r in db.execute("SELECT DISTINCT work FROM editions")}
     nodes |= {r[0] for r in db.execute(f"SELECT key FROM compositions WHERE run IN ({SERVED})")}
     # Research outputs belong to finished runs; a failed or interrupted run keeps none.
-    for table in ("compositions", "alignments", "candidates", "chains", "translations", "readings"):
+    for table in ("compositions", "alignments", "candidates", "chains", "events", "schemas", "translations",
+                  "analyses"):
         if db.execute(f"SELECT 1 FROM {table} WHERE run NOT IN (SELECT id FROM runs WHERE output IS NOT NULL) LIMIT 1").fetchone():
             problems.append(f"{table} has rows of a run that did not finish")
     dangling = [

@@ -6,28 +6,54 @@ stay in the research tables and are read through the harness.
 
 import json
 
-SERVED = "SELECT run FROM materializations WHERE stage IN ('threads','compose','parallels','port')"
+SERVED = "SELECT run FROM materializations WHERE stage IN ('threads','compose','schemas','parallels','port')"
 PARTICIPANTS = "SELECT run FROM materializations WHERE stage='entities'"
-READINGS = "SELECT run FROM materializations WHERE stage IN ('accounts','contrast','relations')"
+ANALYSES = "SELECT run FROM materializations WHERE stage IN ('contrast','relations')"
 TRANSLATIONS = "SELECT run FROM materializations WHERE stage='translate'"
 
 
-def readings(db, subject):
-    """Served model readings of a subject (a composition key, or two joined by '~') by task."""
+def analyses(db, subject):
+    """Served computed analyses of a subject (a composition key, or two joined by '~') by task."""
     return {task: json.loads(output) for task, output in db.execute(
-        f"SELECT task,output FROM readings WHERE subject=? AND run IN ({READINGS}) ORDER BY run", (subject,))}
+        f"SELECT task,output FROM analyses WHERE subject=? AND run IN ({ANALYSES}) ORDER BY run", (subject,))}
 
 
 def relations(db, key):
-    """Served relation readings that pair this composition with another, best first."""
+    """Served event-sequence relations that pair this composition with another, best first."""
     out = []
-    for subject, output in db.execute(f"""SELECT subject,output FROM readings WHERE task='relation'
-            AND (subject LIKE ? OR subject LIKE ?) AND run IN ({READINGS})""", (f"{key}~%", f"%~{key}")):
+    for subject, output in db.execute(f"""SELECT subject,output FROM analyses WHERE task='relation'
+            AND (subject LIKE ? OR subject LIKE ?) AND run IN ({ANALYSES})""", (f"{key}~%", f"%~{key}")):
         left, right = subject.split("~", 1)
         if key in (left, right):
             found = json.loads(output)
             out.append({**found, "other": right if left == key else left, "side": "left" if left == key else "right"})
-    return sorted(out, key=lambda r: -r["normalized"])
+    return sorted(out, key=lambda r: (not r["discovery"], -r["normalized"]))
+
+
+def events(db, unit):
+    """Events whose predicate lies in a unit, from its own edition's extraction or, for an
+    edition without one, from the units aligned with it in editions that have one; each argument
+    names its participant's label."""
+    from .graph import aligned_units
+
+    edition = db.execute("SELECT edition_id FROM units WHERE id=?", (unit,)).fetchone()
+    if not edition:
+        raise KeyError(f"Unknown unit {unit}")
+    sources = [(unit, None)]
+    if not db.execute(f"SELECT 1 FROM events WHERE unit=? AND run IN ({PARTICIPANTS}) LIMIT 1", (unit,)).fetchone():
+        extracted = [r[0] for r in db.execute(
+            "SELECT scope FROM materializations WHERE stage='entities' AND scope!=?", (edition[0],))]
+        sources = [(t, other) for other in extracted for t in aligned_units(db, edition[0], other).get(unit, ())]
+    out = []
+    for source, via in sources:
+        for r in db.execute(f"""SELECT run,edition_id,id,unit,start,stop,lemma,text,layer,features,args,links
+                FROM events WHERE unit=? AND run IN ({PARTICIPANTS}) ORDER BY id""", (source,)):
+            labels = dict(db.execute("SELECT id,label FROM chains WHERE run=? AND edition_id=?", (r["run"], r["edition_id"])))
+            args = [{**a, "label": labels.get(a["chain"])} for a in json.loads(r["args"])]
+            out.append({**{k: r[k] for k in ("edition_id", "id", "unit", "start", "stop", "lemma", "text", "layer")},
+                        "features": json.loads(r["features"]), "args": args, "links": json.loads(r["links"]),
+                        "via": via})
+    return out
 
 
 def translations(db, edition, section=None):
@@ -79,7 +105,7 @@ def describe(db, key):
     return {**_summary(db, row), "evidence": json.loads(row["evidence"]), "gaps": json.loads(row["gaps"]),
             "parents": _keys(db, run, parents), "children": _keys(db, run, children),
             "stage": dict(stage) if stage else None, "run": run, "parallels": parallels(db, key),
-            "account": readings(db, key).get("account"), "relations": relations(db, key)}
+            "relations": relations(db, key)}
 
 
 def containing(db, unit):
@@ -128,7 +154,7 @@ def alignment(db, run, aid):
             "left": left, "right": right,
             "raw": row["raw"], "normalized": row["normalized"], "coverage": [row["left_coverage"], row["right_coverage"]],
             "evidence": json.loads(row["evidence"]), "pairs": pairs,
-            "contrast": readings(db, f"{left}~{right}").get("contrast") if left and right else None}
+            "contrast": analyses(db, f"{left}~{right}").get("contrast") if left and right else None}
 
 
 def participants(db, unit):

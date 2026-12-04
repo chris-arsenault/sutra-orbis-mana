@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 
 from . import corpus, embedding, generation, harness
-from . import test_readings as readings_test, test_threads as threads_test
+from . import test_threads as threads_test, test_translation as translation_test
 from .embedding import SpendRefused, space, space_key
 from .experiments import translation
 from .recording import Recorder
@@ -246,6 +246,16 @@ class HarnessTests(unittest.TestCase):
         recorder.participants("x", [{"id": k, "label": f"Name{k}"} for k in range(6)],
                               [(f"x/{i}", len(base[i]) - len(f"Name{i // 8}"), len(base[i]), i // 8, f"Name{i // 8}", "PERSON")
                                for i in range(48)])
+        # One event per passage: its first word as the predicate, with the passage's name as subject.
+        verb = [b.split()[0] for b in base]
+        recorder.events("x", [{"id": i + 1, "unit": f"x/{i}", "start": 0, "stop": len(verb[i]), "lemma": verb[i],
+                               "text": verb[i], "links": [],
+                               "features": {"polarity": "positive", "tense": "Past", "mood": None, "modal": [],
+                                            "lead": None},
+                               "args": [{"role": "subj", "lemma": f"Name{i // 8}", "text": f"Name{i // 8}",
+                                         "chain": i // 8, "inherited": False, "unit": f"x/{i}",
+                                         "start": len(base[i]) - len(f"Name{i // 8}"), "stop": len(base[i])}]}
+                              for i in range(48)])
         db.execute("INSERT INTO materializations VALUES('entities','x',?,'f','entities-x')", (run,))
         db.commit()
 
@@ -293,45 +303,40 @@ class HarnessTests(unittest.TestCase):
             self.reading_modules(db, runs)
 
     def reading_modules(self, db, runs):
-        """The generator-backed modules, with a fake generator and extractor."""
+        """The event modules over the recorded events, and the translation module with a fake
+        generator and extractor."""
+        for name in ("abstraction", "relations", "contrast", "narrative"):
+            with self.subTest(name):
+                runs[name], _ = harness.execute(db, name, "fx", {} if name == "narrative" else {"space": "free"},
+                                                log=lambda *_: None)
         letters = "ABCDEF"
 
         def answer(task, units):
-            if task.name == "translate":
-                return {"translations": [{"unit": u, "text": f"Name{letters[int(u.split('/')[1]) // 8]} went there."}
-                                         for u, _ in units]}
-            if task.name == "account":
-                return {"participants": [{"name": "A", "role": "r", "units": [units[0][0]]}],
-                        "events": [{"agent": "A", "action": "moves", "patient": "B", "units": [u]} for u, _ in units],
-                        "claims": [], "outcomes": []}
-            if task.name == "adjudicate":
-                return {"decision": "join", "units": [units[0][0]], "reason": "r"}
-            left, right = (readings_test.UNIT.findall(p) for p in task.messages[1]["content"].split("\n\nRIGHT\n"))
-            return {"relation": "shared", "points": [{"kind": "shared", "statement": "s", "left": [left[0][0]],
-                                                      "right": [right[0][0]]}]}
+            return {"translations": [{"unit": u, "text": f"Name{letters[int(u.split('/')[1]) // 8]} went there."}
+                                     for u, _ in units]}
 
-        fake = readings_test.FakeGenerator(answer=answer)
+        fake = translation_test.FakeGenerator(answer=answer)
         names = {f"Name{c}": "PERSON" for c in letters}
         with patch.dict(generation.GENERATORS, {"fake": fake}), patch.dict(threads_test.NAMES, names), \
                 patch.object(translation, "Stanza", threads_test.FakeAnnotator):
-            for name in ("accounts", "relations", "contrast", "adjudicate", "translation"):
-                with self.subTest(name):
-                    runs[name], _ = harness.execute(db, name, "fx", {"space": "free", "generator": "fake"},
-                                                    spend_limit=1.0, log=lambda *_: None)
-            metrics = {n: json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (runs[n],)).fetchone()[0])["metrics"]
-                       for n in ("accounts", "relations", "contrast", "adjudicate", "translation")}
-        self.assertEqual(set(metrics["accounts"]["xo>x"]), {"pooled", "named", "masked"})
-        self.assertGreater(metrics["relations"]["accounts"], 1)
-        self.assertEqual(metrics["contrast"]["x~xo"]["counterpart"]["relations"], {"shared": metrics["contrast"]["x~xo"]["counterpart"]["pairs"]})
-        self.assertEqual(metrics["adjudicate"]["x"]["decisions"].keys() <= {"join"}, True)
+            runs["translation"], _ = harness.execute(db, "translation", "fx", {"generator": "fake"}, spend_limit=1.0,
+                                                     log=lambda *_: None)
+        metrics = {n: json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (runs[n],)).fetchone()[0])["metrics"]
+                   for n in ("abstraction", "relations", "contrast", "narrative", "translation")}
+        self.assertEqual(metrics["abstraction"]["x"]["with_events"], metrics["abstraction"]["x"]["segments"])
+        self.assertGreater(metrics["relations"]["subjects"], 1)
+        self.assertGreater(metrics["contrast"]["x~xo"]["counterpart"]["pairs"], 0)
+        self.assertGreater(metrics["narrative"]["cloze"]["slots"], 0)
+        self.assertGreater(metrics["narrative"]["documents"]["pairs"], 0)
         self.assertEqual(metrics["translation"]["xo>x"]["machine_threads"], 6)
         self.assertEqual(metrics["translation"]["xo>x"]["jaccard_median"], 1.0)
-        self.assertGreater(len(fake.calls), 0)
-        # Identical requests are paid once: rerunning the accounts module with --force asks nothing new.
+        # Identical requests are paid once: rerunning the translation module with --force asks nothing new.
         asked = len(fake.calls)
-        with patch.dict(generation.GENERATORS, {"fake": fake}):
-            harness.execute(db, "accounts", "fx", {"space": "free", "generator": "fake"}, spend_limit=1.0,
-                            force=True, log=lambda *_: None)
+        self.assertGreater(asked, 0)
+        with patch.dict(generation.GENERATORS, {"fake": fake}), patch.dict(threads_test.NAMES, names), \
+                patch.object(translation, "Stanza", threads_test.FakeAnnotator):
+            harness.execute(db, "translation", "fx", {"generator": "fake"}, spend_limit=1.0, force=True,
+                            log=lambda *_: None)
         self.assertEqual(len(fake.calls), asked)
 
     def test_qwen_input_modes_are_separate_spaces(self):

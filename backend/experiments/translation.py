@@ -11,9 +11,10 @@ random published units."""
 
 import numpy as np
 
-from ..discovery import readings, recipe
+from ..discovery import recipe
 from ..discovery.entities import Participants, members_of, threads
-from ..entities import Stanza, blocks, participants as extract
+from ..entities import Stanza, blocks, read as extract
+from ..translation import translate as translation_task
 
 EXPERIMENT = "COMP-04"
 PARAMS = {"generator": recipe.TRANSLATE["generator"], "block_chars": recipe.TRANSLATE["block_chars"],
@@ -38,7 +39,7 @@ def translate(ctx, original):
     """{unit: English} for the original's units with text. Requests identical to the translate
     stage's share its cached answers."""
     work = ctx._db.execute("SELECT work FROM editions WHERE id=?", (original,)).fetchone()[0]
-    tasks = [readings.translate([(u, t) for u, _, t in block], ctx.language(original), work)
+    tasks = [translation_task([(u, t) for u, _, t in block], ctx.language(original), work)
              for block in blocks(ctx.units(original), ctx.params["block_chars"])]
     return dict(row for answer in ctx.generate(ctx.params["generator"], tasks) for row in answer)
 
@@ -46,7 +47,7 @@ def translate(ctx, original):
 def compare(ctx, extractor, original, published):
     texts = translate(ctx, original)
     units = [{**u, "text": texts.get(u["id"], "")} for u in ctx.units(original)]
-    chains, mentions, stats = extract(units, extractor, ctx.params["entities"]["block_chars"])
+    chains, mentions, _, stats = extract(units, extractor, ctx.params["entities"]["block_chars"])
     texted = [u["id"] for u in units if u["text"].strip()]
     machine = threads(Participants(texted, [(m[0], m[3]) for m in mentions], {c["id"]: c["label"] for c in chains}),
                       ctx.params["threads"])

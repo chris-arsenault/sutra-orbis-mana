@@ -74,13 +74,13 @@
     },
     {
       "Baseline": "Semantic-only",
-      "Candidate methods": "Entity/coreference, speaker/frame, temporal/causal cues, headings as soft priors; bounded LLM join/split/uncertain",
+      "Candidate methods": "Entity/coreference, discourse marks of parsed events (tense, mood, speaker and addressee, opening connective), headings as soft priors",
       "Evaluation and controls": "Ablate signals, obscure names, test narrative and non-narrative passages",
       "Experiment ID": "SEG-03",
       "Metrics": "Boundary quality, error type, source evidence, cost",
       "Question": "Which automatic continuity signals improve segmentation?",
       "Status": "Planned",
-      "Recipe and parameters": "backend/experiments/segment_continuity.py; backend/experiments/adjudicate.py; recipe.SEGMENT, recipe.ADJUDICATE"
+      "Recipe and parameters": "backend/experiments/segment_continuity.py; recipe.SEGMENT"
     },
     {
       "Baseline": "Flat segmentation; fixed windows",
@@ -138,33 +138,43 @@
     },
     {
       "Baseline": "Raw span embeddings",
-      "Candidate methods": "Open-form cited synopsis; role anonymization; abstract embeddings",
-      "Evaluation and controls": "Name masking, lexical dissimilarity, audit unsupported additions and lost distinctions",
+      "Candidate methods": "Renders of parsed events (predicates with argument labels); role anonymization; abstract embeddings",
+      "Evaluation and controls": "Name masking, lexical dissimilarity, audit lost distinctions",
       "Experiment ID": "REP-03",
       "Metrics": "Recall, nDCG, evidence fidelity, cost",
       "Question": "Does source-grounded abstraction improve discovery beyond wording?",
       "Status": "Planned",
-      "Recipe and parameters": "backend/experiments/accounts.py; recipe.ACCOUNTS"
+      "Recipe and parameters": "backend/experiments/abstraction.py"
     },
     {
       "Baseline": "Sequential and holistic vectors",
-      "Candidate methods": "Automatic open predicate/argument extraction; role-normalized graph matching; argument structures",
-      "Evaluation and controls": "No fixed event taxonomy; audit grounding; topical hard negatives",
+      "Candidate methods": "Dependency-based open predicate/argument extraction; structure-mapping alignment (ordered local alignment with a one-to-one participant mapping by linear assignment); predicate similarity learned from narrative-chain slot company or lemma identity",
+      "Evaluation and controls": "No fixed event taxonomy; shuffled-order null with false-discovery control; counterparts by native reference; topical hard negatives",
       "Experiment ID": "REP-04",
       "Metrics": "Structural match quality, evidence fidelity, coverage, cost",
       "Question": "Can relational representations recover structural parallels and distinctions?",
       "Status": "Planned",
-      "Recipe and parameters": "backend/experiments/relations.py; recipe.ACCOUNTS, recipe.RELATIONS"
+      "Recipe and parameters": "backend/experiments/relations.py; recipe.NARRATIVE, recipe.ANALOGY, recipe.RELATIONS"
+    },
+    {
+      "Baseline": "Slot frequency",
+      "Candidate methods": "Narrative chains over protagonist slots: discounted PMI with ordered skip pairs, greedy chain induction, second-order predicate similarity",
+      "Evaluation and controls": "Narrative cloze on held-out editions against a frequency baseline; inspect induced chains and their instances in the source text",
+      "Experiment ID": "REP-05",
+      "Metrics": "Cloze recall@k and mean rank, chain coherence, instance coverage",
+      "Question": "Do event statistics learned from the corpus capture recurring narrative structure?",
+      "Status": "Planned",
+      "Recipe and parameters": "backend/experiments/narrative.py; recipe.NARRATIVE"
     },
     {
       "Baseline": "Cosine alone",
-      "Candidate methods": "Evidence-grounded pair inference; entailment/contradiction models; outcome differences",
-      "Evaluation and controls": "Swap sides; topical disagreement, missing evidence and different outcome controls",
+      "Candidate methods": "Structural differences of an event alignment: polarity, modality, role reversal, substitution, unmatched arguments, omission, continuation",
+      "Evaluation and controls": "Swap sides; counterparts against topical controls; inspect each cited difference in the source text",
       "Experiment ID": "DIFF-01",
-      "Metrics": "Precision, symmetry, calibration, abstention",
+      "Metrics": "Precision, symmetry, difference counts per pair",
       "Question": "Can meaningful contrasts be identified independent of similarity?",
       "Status": "Planned",
-      "Recipe and parameters": "backend/experiments/contrast.py; recipe.CONTRAST"
+      "Recipe and parameters": "backend/experiments/contrast.py; recipe.ANALOGY, recipe.CONTRAST"
     },
     {
       "Baseline": "Raw cosine and alignment scores",

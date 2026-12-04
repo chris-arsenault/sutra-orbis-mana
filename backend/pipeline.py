@@ -11,17 +11,20 @@ Stages and their scopes:
   neighbors  kind      cross-tradition semantic neighbors for units and windows
   translate  edition   English machine translation of an embedded edition the extractor cannot
                        read and no English edition is aligned with (paid generation)
-  entities   edition   participant chains (named entities and coreference) of an edition the
+  entities   edition   participant chains (named entities and coreference) and events (predicates
+                       with their arguments from the dependency parse) of an edition the
                        extractor reads, natively or through its translation, when it or an
                        edition aligned with it is embedded
   threads    edition   compositions following one participant through the edition
-  compose    edition   segments, hierarchy and resumptions of an embedded edition; with
-                       ADJUDICATE enabled, a model reads the gaps near the cut threshold (paid)
-  accounts   edition   source-grounded accounts of the edition's segments (paid generation)
+  compose    edition   segments, hierarchy and resumptions of an embedded edition, with its
+                       participants and discourse marks as continuity evidence where extracted
+  schemas    corpus    narrative chains counted from every edition's events, and the
+                       compositions that instantiate them
   parallels  pair      calibrated local alignments between two embedded editions
-  contrast   pair      what each discovered parallel shares and where its sides differ or
-                       contradict, read both ways (paid generation)
-  relations  accounts  pairs of accounts in different editions whose event sequences align
+  contrast   pair      the structural differences of the events on the two sides of each
+                       discovered parallel
+  relations  corpus    compositions of different editions whose event sequences align under a
+                       one-to-one participant mapping
   port       pair      a translation's threads carried onto an aligned edition without
                        participants of its own
 
@@ -46,22 +49,25 @@ import numpy as np
 
 from . import graph
 from .corpus import artifact_path, digest, download
-from .discovery import readings, recipe as discovery
-from .discovery.entities import threads as find_threads
-from .discovery.relations import events as relation_events, render as relation_render
+from .discovery import recipe as discovery
+from .discovery.contrast import chains as cited_chains, summary as difference_counts
+from .discovery.entities import Participants, threads as find_threads
+from .discovery.events import marks as discourse_marks
+from .discovery.narrative import Model as NarrativeModel
 from .discovery.port import port as port_composition
 from .discovery.sequence import build as build_sequence
-from .entities import Stanza, blocks, load as load_participants, participants as extract_participants
+from .entities import Stanza, blocks, load as load_participants, load_events, read as read_entities
 from .generation import generate_many, generator, generator_key, uncached
 from .embedding import (Budget, Index, active, edition_inputs, edition_vectors, embed_missing, estimate, recipe,
-                        space_key, text_vectors)
+                        space_key)
 from .recording import Recorder, discard, outputs
 from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, windows
 from .spans import edition_spans
+from .translation import translate as translation_task
 
 STAGES = ("extract", "spans", "embed", "index", "structure", "align", "neighbors", "translate", "entities", "threads",
-          "compose", "accounts", "parallels", "contrast", "relations", "port")
-DISCOVERY = ("translate", "entities", "threads", "compose", "accounts", "parallels", "contrast", "relations", "port")
+          "compose", "schemas", "parallels", "contrast", "relations", "port")
+DISCOVERY = ("translate", "entities", "threads", "compose", "schemas", "parallels", "contrast", "relations", "port")
 PARALLEL = "computed parallel"
 RELATIONAL = "computed relation"
 
@@ -80,15 +86,17 @@ def discovery_digest():
 
 
 def extraction_digest():
-    """sha256 over the participant extraction and the recording contract."""
+    """sha256 over the participant and event extraction and the recording contract."""
     here = Path(__file__).parent
-    return _digest([here / "entities.py", here / "recording.py"])
+    return _digest([here / "entities.py", here / "discovery" / "events.py", here / "recording.py"])
 
 
-def readings_digest():
-    """sha256 over the reading tasks, the generation client and the recording contract."""
+def translation_digest():
+    """sha256 over the translation task, the generation client and the recording contract."""
     here = Path(__file__).parent
-    return _digest([here / "discovery" / "readings.py", here / "generation.py", here / "recording.py"])
+    return _digest([here / "translation.py", here / "generation.py", here / "recording.py"])
+
+
 KINDS = ("unit", "window")
 
 
@@ -134,6 +142,7 @@ class Build:
         self.plan = []
         self._key = None
         self._sequences, self._index_of, self._positions = OrderedDict(), {}, {}
+        self._events, self._model = {}, None
 
     # -- bookkeeping ------------------------------------------------------------------------
 
@@ -477,14 +486,14 @@ class Build:
 
     def translate_tasks(self, edition):
         params = discovery.TRANSLATE
-        return [readings.translate([(u, t) for u, _, t in block], EDITIONS[edition].language, EDITIONS[edition].work)
+        return [translation_task([(u, t) for u, _, t in block], EDITIONS[edition].language, EDITIONS[edition].work)
                 for block in blocks(self.unit_rows(edition), params["block_chars"])]
 
     def translate(self, edition):
         """English translation of one edition, one text per unit with text."""
         spec = discovery.TRANSLATE["generator"]
         params = {"generator": json.loads(generator_key(generator(spec))), "translate": discovery.TRANSLATE,
-                  "code": readings_digest()}
+                  "code": translation_digest()}
 
         def work(recorder):
             tasks = self.translate_tasks(edition)
@@ -505,8 +514,8 @@ class Build:
             if current else {}
 
     def entities(self, edition):
-        """Participant chains and mentions of one edition, read from its translation when the
-        extractor does not read its language."""
+        """Participant chains, mentions and events of one edition, read from its translation when
+        the extractor does not read its language."""
         params = {"extractor": self.extractor.descriptor(), "entities": discovery.ENTITIES, "code": extraction_digest()}
         native = self.native(edition)
 
@@ -515,8 +524,10 @@ class Build:
             texts = None if native else self.translations(edition)
             if texts is not None:
                 units = [{**u, "text": texts.get(u["id"], "")} for u in units]
-            chains, mentions, stats = extract_participants(units, self.extractor, discovery.ENTITIES["block_chars"])
+            chains, mentions, events, stats = read_entities(units, self.extractor, discovery.ENTITIES["block_chars"])
             recorder.participants(edition, chains, mentions, texts=texts)
+            recorder.events(edition, events, texts=texts)
+            self._events.pop(edition, None)
             return {**stats, "layer": "native" if native else "translation"}
 
         inputs = {"units": self.output("extract", edition)}
@@ -542,41 +553,91 @@ class Build:
                         {"units": self.output("extract", edition), "entities": self.output("entities", edition)},
                         self.replace("threads", edition, work), upstream=[("extract", edition), ("entities", edition)])
 
+    def edition_events(self, edition):
+        """The edition's materialized events in order, or [] without an entities stage."""
+        if edition not in self._events:
+            current = self.materialized.get(("entities", edition))
+            self._events[edition] = load_events(self.db, current["run"], edition) if current else []
+        return self._events[edition]
+
+    def unit_events(self, edition):
+        """({unit: [events]}, via) for an edition: its own events (via None) or, for an edition
+        without an entities stage, the events of the units aligned with each of its units in the
+        first edition (by id) that has one (via names it)."""
+        if ("entities", edition) in self.materialized:
+            own = defaultdict(list)
+            for e in self.edition_events(edition):
+                own[e["unit"]].append(e)
+            return own, None
+        for other in sorted(s for stage, s in self.materialized if stage == "entities"):
+            mapping = graph.aligned_units(self.db, edition, other)
+            if mapping:
+                theirs = defaultdict(list)
+                for e in self.edition_events(other):
+                    theirs[e["unit"]].append(e)
+                return {u: [e for t in targets for e in theirs.get(t, ())] for u, targets in mapping.items()}, other
+        return {}, None
+
+    @staticmethod
+    def events_in(units, by_unit):
+        """The events of these units in order, each once."""
+        seen, out = set(), []
+        for u in units:
+            for e in by_unit.get(u, ()):
+                if e["id"] not in seen:
+                    seen.add(e["id"])
+                    out.append(e)
+        return out
+
+    def discourse(self, edition, units):
+        """The edition's discourse marks indexed by `units`, or None without events."""
+        events = self.edition_events(edition)
+        return Participants(units, discourse_marks(events), {}, name="discourse") if events else None
+
+    def chain_labels(self, edition):
+        current = self.materialized.get(("entities", edition)) if edition else None
+        return dict(self.db.execute("SELECT id,label FROM chains WHERE run=? AND edition_id=?",
+                                    (current["run"], edition))) if current else {}
+
+    @staticmethod
+    def cited_labels(found, left, right):
+        """[{chain: label}, {chain: label}] for the chains an analysis names on each side."""
+        sides = cited_chains(found, found["differences"])
+        return [{str(c): labels.get(c) for c in sorted(side, key=str)} for side, labels in zip(sides, (left, right))]
+
+    def narrative_model(self):
+        """The materialized schemas stage's narrative counts, or None."""
+        current = self.materialized.get(("schemas", "corpus"))
+        if not current:
+            return None
+        if self._model is None or self._model[0] != current["run"]:
+            run = current["run"]
+            self._model = (run, NarrativeModel.from_rows(
+                self.db.execute("SELECT lemma,role,count FROM event_slots WHERE run=?", (run,)),
+                self.db.execute("SELECT a_lemma,a_role,b_lemma,b_role,count,before FROM event_pairs WHERE run=?",
+                                (run,))))
+        return self._model[1]
+
     def compose(self, edition, embedded):
         """Segments, hierarchy and resumption candidates of one embedded edition, with its
-        participants as continuity evidence where they were extracted."""
+        participants and discourse marks as continuity evidence where they were extracted."""
         if edition not in embedded:
             return False
         params = {"segment": discovery.SEGMENT, "compose": discovery.COMPOSE, "resume": discovery.RESUME,
                   "code": discovery_digest()}
-        adjudicating = discovery.ADJUDICATE["enabled"]
-        if adjudicating:
-            spec = discovery.ADJUDICATE["generator"]
-            params.update(adjudicate=discovery.ADJUDICATE, generator=json.loads(generator_key(generator(spec))),
-                          readings=readings_digest())
 
         def work(recorder):
             seq = self.sequence(edition)
-            adjudicator = (lambda tasks: self.generate(spec, tasks, f"adjudicate {edition}")) if adjudicating else None
             result = discovery.intrinsic(seq, participants=self.participants(edition, seq.units),
-                                         adjudicator=adjudicator)
+                                         discourse=self.discourse(edition, seq.units))
             discovery.record_intrinsic(recorder, seq, result, discovery.SEGMENT["method"])
-            changed = sum(r["applied"] for r in result.readings.values())
             return {"units": len(seq), "segments": len(result.segments), "top nodes": len(result.tops),
-                    "resumptions": len(result.resumptions), "continuity": result.continuity,
-                    **({"adjudicated": len(result.readings), "changed by reading": changed} if adjudicating else {})}
+                    "resumptions": len(result.resumptions), "continuity": result.continuity}
 
         inputs = {"units": self.output("extract", edition), "vectors": embedded[edition],
                   "entities": self.output("entities", edition)}
-        ran = self.run("compose", edition, params, inputs, self.replace("compose", edition, work),
-                       upstream=[("extract", edition), ("embed", edition), ("entities", edition)])
-        if ran and self.dry_run and adjudicating:
-            # Which gaps are ambiguous depends on the gap score, so the cost is bounded by max_gaps.
-            self.paid["generation_requests"] += discovery.ADJUDICATE["max_gaps"]
-            self.paid["generation_usd"] += discovery.ADJUDICATE["max_gaps"] * generator(spec).estimate(
-                readings.adjudication([("u", "x" * 400)] * discovery.ADJUDICATE["width"],
-                                      [("v", "x" * 400)] * discovery.ADJUDICATE["width"]))
-        return ran
+        return self.run("compose", edition, params, inputs, self.replace("compose", edition, work),
+                        upstream=[("extract", edition), ("embed", edition), ("entities", edition)])
 
     def members(self, run, key):
         """(unit id, text) of a run's composition with this key, in member order."""
@@ -584,81 +645,93 @@ class Build:
             JOIN composition_members m ON m.run=c.run AND m.composition=c.id JOIN units u ON u.id=m.unit
             WHERE c.run=? AND c.key=? ORDER BY m.pos""", (run, key))]
 
-    def account_subjects(self, edition):
-        """(key, [(unit, text)]) of the compose run's compositions with an origin the accounts
-        recipe names and at most max_units members."""
-        current = self.materialized.get(("compose", edition))
-        if not current:
-            return []
-        params, out = discovery.ACCOUNTS, []
-        for key, origins in self.db.execute("SELECT key,origins FROM compositions WHERE run=? ORDER BY first,last",
-                                            (current["run"],)):
-            if any(o.split(":")[0] in params["origins"] for o in json.loads(origins)):
-                members = [(u, t) for u, t in self.members(current["run"], key) if t.strip()]
-                if 0 < len(members) <= params["max_units"]:
-                    out.append((key, members))
-        return out
+    def entity_scopes(self):
+        return sorted({s for stage, s in set(self.materialized) | self.pending if stage == "entities"})
 
-    def accounts(self, edition, embedded):
-        """Source-grounded accounts of an embedded edition's segments."""
-        if edition not in embedded:
+    def schemas(self):
+        """Narrative chains counted from every extracted edition's events, and their instances."""
+        if "schemas" not in self.stages:
             return False
-        spec = discovery.ACCOUNTS["generator"]
-        params = {"accounts": discovery.ACCOUNTS, "generator": json.loads(generator_key(generator(spec))),
-                  "code": readings_digest()}
+        scopes = self.entity_scopes()
+        if not scopes:
+            return False
+        if self.dry_run and any(("entities", e) in self.pending for e in scopes):
+            self.plan.append(("schemas", "corpus", "upstream will rerun"))
+            self.pending.add(("schemas", "corpus"))
+            return True
+        params = {"narrative": discovery.NARRATIVE, "code": discovery_digest()}
 
         def work(recorder):
-            subjects = self.account_subjects(edition)
-            answers = self.generate(spec, [readings.account(m) for _, m in subjects], f"accounts {edition}")
-            for (key, _), answer in zip(subjects, answers):
-                recorder.reading(key, "account", answer)
-            return {"accounts": len(subjects), "dropped items": sum(a["dropped"] for a in answers)}
+            events, texted, documents = {}, {}, []
+            for edition in scopes:
+                events[edition] = self.edition_events(edition)
+                texted[edition] = self.texted(edition)
+                section_of = dict(self.db.execute("SELECT id,section FROM units WHERE edition_id=?", (edition,)))
+                documents += discovery.documents(events[edition], section_of, discovery.NARRATIVE["document"])
+            model = NarrativeModel.count(documents, discovery.NARRATIVE["roles"], discovery.NARRATIVE["window"])
+            chains = model.induce(discovery.NARRATIVE)
+            instances = discovery.record_schemas(recorder, model, chains, events, texted, discovery.NARRATIVE)
+            self._model = None
+            return {"editions": len(events), "events": sum(map(len, events.values())), "slots": len(model.slots),
+                    "pairs": len(model.pairs), "schemas": len(chains), "instances": instances}
 
-        ran = self.run("accounts", edition, params, {"compose": self.output("compose", edition)},
-                       self.replace("accounts", edition, work), upstream=[("compose", edition)])
-        if ran and self.dry_run and not self.upstream_pending(("compose", edition)):
-            self.project(spec, [readings.account(m) for _, m in self.account_subjects(edition)])
-        return ran
+        return self.run("schemas", "corpus", params, {e: self.output("entities", e) for e in scopes},
+                        self.replace("schemas", "corpus", work), upstream=[("entities", e) for e in scopes])
 
     def relations(self):
-        """Pairs of accounts in different editions whose event sequences align (relations.match)."""
+        """Compositions of different editions whose event sequences align (recipe.relational)."""
         if "relations" not in self.stages:
             return False
-        runs = {s: r["run"] for (stage, s), r in self.materialized.items() if stage == "accounts"}
-        if not runs and not any(stage == "accounts" for stage, _ in self.pending):
+        sources = sorted({(stage, s) for stage, s in set(self.materialized) | self.pending
+                          if stage in ("compose", "threads")})
+        if not sources:
             return False
-        if self.dry_run and any(("accounts", e) in self.pending for e in EDITIONS):
-            self.plan.append(("relations", "accounts", "upstream will rerun"))
+        upstream = sources + [("schemas", "corpus")] + [("entities", e) for e in self.entity_scopes()]
+        if self.dry_run and self.upstream_pending(*upstream):
+            self.plan.append(("relations", "corpus", "upstream will rerun"))
+            self.pending.add(("relations", "corpus"))
             return True
-        params = {"relations": discovery.RELATIONS, "space": json.loads(self.key()), "code": discovery_digest()}
+        params = {"relations": discovery.RELATIONS, "analogy": discovery.ANALOGY, "code": discovery_digest()}
+        settings = discovery.RELATIONS
 
         def work(recorder):
-            found_accounts = []
-            for edition, run in sorted(runs.items()):
-                for subject, output in self.db.execute(
-                        "SELECT subject,output FROM readings WHERE run=? AND task='account' ORDER BY subject", (run,)):
-                    found_accounts.append((subject, edition, json.loads(output)))
-            anonymize = discovery.RELATIONS["anonymize"]
-            texts = [relation_render(a, anonymize) or "(no account)" for _, _, a in found_accounts]
-            renders = text_vectors(self.db, self.space, texts, self.budget, "en", "relations renders")
-            event_texts = [relation_events(a, anonymize) for _, _, a in found_accounts]
-            flat = sorted({t for ts in event_texts for t in ts})
-            vectors = dict(zip(flat, text_vectors(self.db, self.space, flat, self.budget, "en", "relations events")))
-            events = [np.asarray([vectors[t] for t in ts]).reshape(len(ts), -1) for ts in event_texts]
-            found = discovery.relational(found_accounts, renders, events)
+            subjects, seen, long_, short, read_from = [], set(), 0, 0, {}
+            for stage, edition in sources:
+                by_unit, via = self.unit_events(edition)
+                labels = self.chain_labels(via or edition)
+                run = self.materialized[(stage, edition)]["run"]
+                for key, origins in self.db.execute("SELECT key,origins FROM compositions WHERE run=? ORDER BY first,last",
+                                                    (run,)):
+                    if key in seen or not any(o.split(":")[0] in settings["origins"] for o in json.loads(origins)):
+                        continue
+                    seen.add(key)
+                    events = self.events_in([u for u, _ in self.members(run, key)], by_unit)
+                    if len(events) > settings["max_events"]:
+                        long_ += 1
+                    elif len(events) < discovery.ANALOGY["min_events"]:
+                        short += 1
+                    else:
+                        subjects.append((key, edition, events))
+                        read_from[key] = (via, labels)
+            similar = discovery.similarity(self.narrative_model(), discovery.ANALOGY)
+            found = discovery.relational(subjects, similar, discovery.RELATIONS, discovery.ANALOGY)
             edges = []
             for f in found:
-                recorder.reading(f"{f['left']}~{f['right']}", "relation", f)
-                evidence = {"run": recorder.run, "pairs": len(f["pairs"]), "coverage": f["coverage"],
-                            "role_consistency": f["role_consistency"], "render_cosine": f["render_cosine"]}
-                edges.append((f["left"], f["right"], RELATIONAL, json.dumps(evidence), f["normalized"],
-                              "event-alignment", "relations", "accounts", recorder.run))
+                (lvia, llabels), (rvia, rlabels) = read_from[f["left"]], read_from[f["right"]]
+                f.update(via=[lvia, rvia], labels=self.cited_labels(f, llabels, rlabels))
+                recorder.analysis(f"{f['left']}~{f['right']}", "relation", f)
+                if f["discovery"]:
+                    evidence = {"run": recorder.run, "pairs": len(f["pairs"]), "coverage": f["coverage"],
+                                "mapped": len(f["mapping"]), "p": f["p"], "retrieval": f["retrieval"]}
+                    edges.append((f["left"], f["right"], RELATIONAL, json.dumps(evidence), f["normalized"],
+                                  "structure-mapping", "relations", "corpus", recorder.run))
             self.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?)", edges)
-            return {"accounts": len(found_accounts), "events": len(flat), "related": len(found)}
+            return {"compositions": len(subjects), "over max_events": long_, "under min_events": short,
+                    "aligned": len(found), "discoveries": len(edges)}
 
-        return self.run("relations", "accounts", params, {e: self.output("accounts", e) for e in sorted(runs)},
-                        self.replace("relations", "accounts", work),
-                        upstream=[("accounts", e) for e in sorted(runs)])
+        inputs = {f"{stage} {s}": self.output(stage, s) for stage, s in upstream}
+        return self.run("relations", "corpus", params, inputs, self.replace("relations", "corpus", work),
+                        upstream=upstream)
 
     def sources(self, edition, origins):
         """A translation's materialized compositions with any of these origins, as (key, origins,
@@ -724,12 +797,10 @@ class Build:
         return ran
 
     def contrast(self):
-        """Contrast readings of each materialized pair's discovered parallels, asked both ways."""
+        """The structural differences of the events on the two sides of each materialized pair's
+        discovered parallels (recipe.compare)."""
         if "contrast" not in self.stages:
             return False
-        spec, limit = discovery.CONTRAST["generator"], discovery.CONTRAST["max_units"]
-        params = {"contrast": discovery.CONTRAST, "generator": json.loads(generator_key(generator(spec))),
-                  "code": readings_digest()}
         pairs = sorted(s for stage, s in set(self.materialized) | self.pending if stage == "parallels")
         gone = [s for (stage, s) in list(self.materialized) if stage == "contrast" and s not in pairs]
         if gone and not self.dry_run:
@@ -737,40 +808,40 @@ class Build:
                 for scope in gone:
                     self.drop("contrast", scope)
         self.plan += [("prune", f"contrast {s}", "the pair has no parallels stage") for s in gone]
-
-        def sides(scope):
-            current = self.materialized.get(("parallels", scope))
-            if not current:
-                return [], 0
-            out, skipped = [], 0
-            for src, dst in self.db.execute("SELECT src,dst FROM edges WHERE stage='parallels' AND scope=? AND kind=? "
-                                            "ORDER BY score DESC,src,dst", (scope, PARALLEL)):
-                left, right = self.members(current["run"], src), self.members(current["run"], dst)
-                if len(left) > limit or len(right) > limit:
-                    skipped += 1
-                else:
-                    out.append((src, dst, left, right))
-            return out, skipped
-
+        params = {"contrast": discovery.CONTRAST, "analogy": discovery.ANALOGY, "code": discovery_digest()}
+        limit = discovery.CONTRAST["max_events"]
         ran = False
         for scope in pairs:
-            def work(recorder, scope=scope):
-                found, skipped = sides(scope)
-                tasks = [t for _, _, left, right in found for t in readings.contrast_tasks(left, right)]
-                answers = self.generate(spec, tasks, f"contrast {scope}")
-                relations_ = defaultdict(int)
-                for n, (src, dst, _, _) in enumerate(found):
-                    combined = readings.combine(answers[2 * n], answers[2 * n + 1])
-                    recorder.reading(f"{src}~{dst}", "contrast", combined)
-                    relations_[combined["relation"]] += 1
-                return {"parallels": len(found), "over max_units": skipped, **dict(relations_)}
+            a, b = scope.split("~")
+            upstream = [("parallels", scope), ("schemas", "corpus")] + [("entities", e) for e in self.entity_scopes()]
 
-            ran_ = self.run("contrast", scope, params, {"parallels": self.output("parallels", scope)},
-                            self.replace("contrast", scope, work), upstream=[("parallels", scope)])
-            if ran_ and self.dry_run and not self.upstream_pending(("parallels", scope)):
-                found, _ = sides(scope)
-                self.project(spec, [t for _, _, l_, r_ in found for t in readings.contrast_tasks(l_, r_)])
-            ran |= ran_
+            def work(recorder, scope=scope, a=a, b=b):
+                run = self.materialized[("parallels", scope)]["run"]
+                similar = discovery.similarity(self.narrative_model(), discovery.ANALOGY)
+                read = {e: self.unit_events(e) for e in (a, b)}
+                labels = {e: self.chain_labels(read[e][1] or e) for e in (a, b)}
+                compared, long_, unaligned, kinds = 0, 0, 0, defaultdict(int)
+                for src, dst in self.db.execute("SELECT src,dst FROM edges WHERE stage='parallels' AND scope=? "
+                                                "AND kind=? ORDER BY score DESC,src,dst", (scope, PARALLEL)):
+                    left, right = (self.events_in([u for u, _ in self.members(run, key)], read[e][0])
+                                   for key, e in ((src, a), (dst, b)))
+                    if max(len(left), len(right)) > limit:
+                        long_ += 1
+                        continue
+                    found = discovery.compare(left, right, similar, discovery.ANALOGY)
+                    if found is None:
+                        unaligned += 1
+                        continue
+                    found.update(via=[read[a][1], read[b][1]], labels=self.cited_labels(found, labels[a], labels[b]))
+                    recorder.analysis(f"{src}~{dst}", "contrast", found)
+                    compared += 1
+                    for kind, n in difference_counts(found["differences"]).items():
+                        kinds[kind] += n
+                return {"compared": compared, "over max_events": long_, "without an alignment": unaligned,
+                        "differences": dict(kinds)}
+
+            inputs = {f"{stage} {s}": self.output(stage, s) for stage, s in upstream}
+            ran |= self.run("contrast", scope, params, inputs, self.replace("contrast", scope, work), upstream=upstream)
         return ran
 
     def anchor_pairs(self):
@@ -912,8 +983,7 @@ class Build:
                     self.threads(e)
             for e in ready:
                 self.compose(e, embedded)
-            for e in ready:
-                self.accounts(e, embedded)
+            self.schemas()
             self.parallels(embedded)
             self.contrast()
             self.relations()

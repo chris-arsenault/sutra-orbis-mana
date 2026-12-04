@@ -8,7 +8,7 @@ import {
   type Participant,
   useResource,
 } from "../data/api";
-import { AccountView, ContrastView, RelationsView } from "./Readings";
+import { ContrastView, Events, RelationsView } from "./Events";
 import { Resource } from "./SharedUI";
 
 function fixed(v: number | null | undefined, digits = 3) {
@@ -79,6 +79,7 @@ export function Containing({ unit, open }: { unit: string; open: Open }) {
         translation. Each lists the methods that produced it.
       </p>
       <Participants unit={unit} open={open} />
+      <Events unit={unit} open={open} />
       <Resource query={query}>
         {(items) =>
           items.length ? (
@@ -238,7 +239,6 @@ export function CompositionPanel({ c, open }: { c: CompositionDetail; open: Open
     <section>
       <h2>How this span was computed</h2>
       <Provenance c={c} open={open} />
-      {c.account && <AccountView account={c.account} open={open} />}
       {c.gaps.length > 0 && (
         <details open>
           <summary>Omitted text · {c.gaps.length} gaps</summary>

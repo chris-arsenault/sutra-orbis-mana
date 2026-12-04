@@ -20,11 +20,11 @@ from .lexical import _windows
 
 
 class Participants:
-    name = "entities"
-
-    def __init__(self, units, mentions, labels):
+    def __init__(self, units, mentions, labels, name="entities"):
         """units: unit ids with text in source order; mentions: (unit, chain) pairs; labels:
-        chain -> label. Mentions of units outside `units` are ignored."""
+        chain -> label. Mentions of units outside `units` are ignored. Any per-unit marks (the
+        discourse marks of events.marks, for instance) index the same way under another name."""
+        self.name = name
         self.units = list(units)
         index = {u: i for i, u in enumerate(self.units)}
         self.labels = dict(labels)

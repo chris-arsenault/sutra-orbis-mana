@@ -1,33 +1,35 @@
-"""DIFF-01: can a reading say what two spans share and where they differ, consistently and with
-evidence from both sides?
+"""DIFF-01: can meaningful contrasts be identified independently of similarity?
 
 For each pair of slice editions aligned by native reference, segments and their counterparts
-(the other edition's segment holding most of their aligned units) are the paired condition;
-each segment against a randomly drawn non-counterpart segment of the other edition is the
-control. Every pair is read in both orders. Reported per condition: the relations given, how
-often the two orders agree, how often the reading abstains, and the points dropped for citing
-nothing on one side. Readings are recorded per pair."""
+(the other edition's segment holding most of their aligned units) are the paired condition; each
+segment against a randomly drawn non-counterpart segment of the other edition is the control.
+Each pair's events are aligned by structure mapping and its differences computed
+(recipe.compare), in both orders. Reported per condition: pairs aligned, aligned events and
+coverage, differences by kind, and swap symmetry: how often the two orders give the same aligned
+event pairs and the same differences by kind. Analyses are recorded per pair."""
 
 from collections import Counter
-from itertools import permutations
+from itertools import combinations
 
-from ..discovery import readings, recipe
+import numpy as np
+
+from ..discovery import recipe
+from ..discovery.contrast import summary
 from . import common
 
 EXPERIMENT = "DIFF-01"
-PARAMS = {"space": "qwen3-8b-1024", "generator": recipe.CONTRAST["generator"],
-          "max_units": recipe.CONTRAST["max_units"], "pairs": 20, "seed": 0}
+PARAMS = {"space": "qwen3-8b-1024", "narrative": recipe.NARRATIVE, "analogy": recipe.ANALOGY, "pairs": 20, "seed": 0}
 SPACE_PARAMS = ("space",)
-GENERATOR_PARAMS = ("generator",)
 
 
 def run(ctx):
     seqs = common.sequences(ctx)
-    spans = {e: [s for s in common.segments(ctx, e, seq) if s[1] - s[0] <= ctx.params["max_units"]]
-             for e, seq in seqs.items()}
-    for left, right in permutations(sorted(seqs), 2):
-        if left > right:
-            continue
+    similar = recipe.similarity(common.narrative_model(ctx, ctx.params["narrative"]), ctx.params["analogy"])
+    spans, grouped = {}, {}
+    for e, seq in seqs.items():
+        grouped[e] = common.by_unit(ctx.events(e))
+        spans[e] = common.segments(ctx, e, seq)
+    for left, right in combinations(sorted(seqs), 2):
         truth = common.counterparts(ctx, seqs[left], seqs[right], spans[left], spans[right])
         if not truth:
             continue
@@ -39,23 +41,29 @@ def run(ctx):
             others = [t for t in spans[right] if t != truth[s]]
             if others:
                 conditions["control"].append((s, others[int(ctx.rng.integers(len(others)))]))
-        summary = {}
-        for condition, pairs in conditions.items():
-            sides = [(texts(seqs[left], a), texts(seqs[right], b)) for a, b in pairs]
-            answers = ctx.generate(ctx.params["generator"], [t for l_, r_ in sides for t in readings.contrast_tasks(l_, r_)])
-            combined = [readings.combine(answers[2 * n], answers[2 * n + 1]) for n in range(len(sides))]
-            for (a, b), reading in zip(pairs, combined):
-                keys = [ctx.key(ctx.composition(e, seqs[e].units[x:y], f"contrast:{condition}", scale="segment"))
-                        for e, (x, y) in ((left, a), (right, b))]
-                ctx.reading("~".join(keys), "contrast", reading)
-            summary[condition] = {"pairs": len(combined),
-                                  "relations": dict(Counter(c["relation"] for c in combined)),
-                                  "orders_agree": round(sum(c["agree"] for c in combined) / len(combined), 4) if combined else None,
-                                  "abstained": sum(c["relation"] == "uncertain" for c in combined),
-                                  "dropped_points": sum(c["dropped"] for c in combined)}
-        ctx.metric(f"{left}~{right}", summary)
+        ctx.metric(f"{left}~{right}", {condition: compare(ctx, seqs, grouped, similar, left, right, pairs)
+                                       for condition, pairs in conditions.items()})
 
 
-def texts(seq, span):
-    a, b = span
-    return list(zip(seq.units[a:b], seq.texts[a:b]))
+def compare(ctx, seqs, grouped, similar, left, right, pairs):
+    kinds, aligned, coverage, symmetric, compared = Counter(), [], [], 0, 0
+    for a, b in pairs:
+        sides = [common.span_events(grouped[e], seqs[e].units[x:y]) for e, (x, y) in ((left, a), (right, b))]
+        forward = recipe.compare(sides[0], sides[1], similar, ctx.params["analogy"])
+        backward = recipe.compare(sides[1], sides[0], similar, ctx.params["analogy"])
+        if forward is None:
+            continue
+        compared += 1
+        keys = [ctx.key(ctx.composition(e, seqs[e].units[x:y], "segment:contrast", scale="segment"))
+                for e, (x, y) in ((left, a), (right, b))]
+        ctx.analysis("~".join(keys), "contrast", forward)
+        kinds.update(summary(forward["differences"]))
+        aligned.append(len(forward["pairs"]))
+        coverage.append(min(forward["coverage"]))
+        if backward is not None:
+            mirrored = sorted((j, i) for i, j, _ in backward["pairs"]) == sorted((i, j) for i, j, _ in forward["pairs"])
+            symmetric += mirrored and summary(backward["differences"]) == summary(forward["differences"])
+    return {"pairs": len(pairs), "aligned": compared, "differences": dict(kinds),
+            "aligned_events_median": float(np.median(aligned)) if aligned else None,
+            "coverage_median": float(np.median(coverage)) if coverage else None,
+            "swap_symmetric": round(symmetric / compared, 4) if compared else None}

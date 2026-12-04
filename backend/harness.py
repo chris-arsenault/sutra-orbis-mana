@@ -30,7 +30,7 @@ import numpy as np
 
 from .discovery.sequence import build as build_sequence
 from .embedding import Budget, edition_vectors, space, space_key, text_vectors
-from .entities import load as load_participants
+from .entities import load as load_participants, load_events
 from .generation import generate_many, generator, generator_key
 from .graph import aligned_units
 from .pipeline import fingerprint, now
@@ -74,7 +74,7 @@ class Context(Recorder):
         self._spaces, self._budget, self._generators = spaces, budget, set(generators)
 
     def generate(self, spec, tasks):
-        """Validated answers of a declared generator to readings tasks, through the shared cache.
+        """Validated answers of a declared generator to translation tasks, through the shared cache.
         Uncached requests need the run's --spend-limit."""
         if spec not in self._generators:
             raise ContractError("Generators an experiment uses are named in GENERATOR_PARAMS, so its fingerprint covers them")
@@ -121,6 +121,13 @@ class Context(Recorder):
         if units is None:
             units = [u["id"] for u in self.units(edition) if u["text"].strip()]
         return load_participants(self._db, row[0], edition, units)
+
+    def events(self, edition):
+        """The edition's events from its materialized entities stage, in order, or [] without one."""
+        self._edition(edition)
+        row = self._db.execute("SELECT run FROM materializations WHERE stage='entities' AND scope=?",
+                               (edition,)).fetchone()
+        return load_events(self._db, row[0], edition) if row else []
 
     def aligned(self, source, target):
         """Units of `source` mapped to the units of `target` that share their native reference."""

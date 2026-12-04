@@ -73,16 +73,25 @@ Advanced functions read English, so other languages are handled through translat
 
 An embedded original with no aligned English edition is machine-translated instead. A language model translates consecutive passages of one source section together, giving one English text per passage, and the extractor reads that translation. Each mention records whether it lies in the native text or in the translation. Threads of such an edition are built on the original's own passages directly, so nothing is ported onto it.
 
-### Model readings
+Machine translation is the one task given to a language model (`backend/translation.py`, through `backend/generation.py` under the same spend guard as paid embedding). Each answer is checked to give exactly one text per passage shown, is asked again once with the reason when it fails, and is cached by generator, task version and request.
 
-A language model reads passages through OpenRouter (`backend/generation.py`), under the same spend guard as paid embedding. Each reading task in `backend/discovery/readings.py` supplies the prompt, a strict JSON schema and a check. Passages are shown with their unit ids, and every item of an answer cites the passages it rests on. The check drops an item that cites no passage it was shown and counts it. An answer that fails the schema or the check is asked again once, with the reason. Answers are cached by generator, task version and request, so an identical request is paid once.
+### Events
 
-- **Accounts** of a span list its participants with their roles, its events in narrated order (agent, action, the one acted on), its claims and its outcomes. Accounts are open-form, with no taxonomy.
-- **Relations** (`backend/discovery/relations.py`) render each account as text, optionally with participants replaced by role tokens in order of first appearance. Each account's nearest accounts in other editions are matched event by event with the affine-gap local alignment of §6 over event-vector similarity. Role consistency measures whether the aligned events map participants one to one.
-- **Contrast** of two aligned spans states what they share, where they differ and where they contradict each other, each point citing both sides. The pair is read in both orders; the relation stands only when both orders give it, and otherwise the reading abstains.
-- **Boundary adjudication** reads the gaps whose prominence lies near the cut threshold. Join removes a cut, split adds one and uncertain leaves it. A change that would leave a segment below the minimum size is not made. The reading is kept in the boundary's evidence.
+The extractor's dependency parse (Universal Dependencies) gives open predicate-argument events (`backend/discovery/events.py`). Each verbal or copular predicate takes its subject, object, indirect object and prepositional obliques as arguments, keyed by the dependency relation. Passives are normalized so the patient is the object and the agent the subject. Conjoined and controlled verbs inherit the subject (or controlling object) they share, and the inheritance is marked. Negation, voice, tense, mood, modal auxiliaries and the sentence-opening connective are kept as features, and adverbial, complement, coordinated and paratactic clauses become links between events. Each argument names the coreference chain of the smallest mention containing its head word, so events relate participants rather than words. Events are placed as character ranges of a passage or of its translation.
 
-Readings are computed evidence beside the source text, never labels. The application marks them as model output with their citations.
+Events add discourse marks to boundary evidence: tense and mood, the speaker and addressee of a reporting event, and the opening connective. A change in the marks across a gap counts toward a boundary as participants do.
+
+### Narrative chains
+
+Narrative chains follow Chambers & Jurafsky (2008, 2009): a protagonist is a participant chain, and the events it takes part in are slots `(predicate, role)`. Slot pairs are counted when one protagonist fills both within a window of its events, in order (skip pairs, Jans et al. 2012). Discounted pointwise mutual information measures association, and the share of co-occurrences in one order measures precedence. Chains are induced greedily from the strongest pairs, each slot joining the chain it is most associated with on average, and ordered by precedence. Narrative cloze (ranking a held-out slot of a protagonist's sequence) measures what the counts predict. Predicates that share slot company without meeting each other are similar by the cosine of their positive-PMI profiles; this learned similarity is what alignment uses to match different words for the same action. The counts, chains and their instances (the passages where one protagonist fills enough of a chain's slots) are recorded per run.
+
+### Structure mapping and contrast
+
+Two event sequences correspond when they relate their own participants through the same ordered actions, whatever the participants are called (Gentner's structure mapping). `backend/discovery/analogy.py` alternates two steps until the participant mapping stops changing: an affine-gap local alignment of the sequences (the recurrence of §6), scoring an event pair by predicate similarity scaled by its role agreement under the current mapping; and a one-to-one participant mapping, the linear assignment (Hungarian algorithm) over how often two participants fill the same role of aligned events. Clause links that both sides keep between aligned events count as preserved structure.
+
+Contrast (`backend/discovery/contrast.py`) is the list of structural differences of such an alignment, each cited on both sides: negation on one side only, a difference of mood or modal, mapped participants exchanging roles, a role filled by a participant the mapping pairs with someone else, a role filled on one side only, events one side skips inside the aligned stretch, and how the tellings continue after it. Nothing decides whether two texts agree or contradict.
+
+Relations retrieve candidate pairs of compositions in different editions by tf-idf over predicate lemmas, align them, and compare each alignment's score with the same events in shuffled order. The p-value comes from a Gumbel tail fitted to that null (local-alignment maxima follow an extreme-value distribution, Karlin & Altschul 1990), and Benjamini–Hochberg controls the false-discovery rate across all candidates.
 
 ## 6. Independent comparative discovery
 
@@ -151,7 +160,7 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 | --- | --- | --- |
 | SEG-01 | Multiscale semantic change points | `segment` |
 | SEG-02 | Distributional versus centroid context | `segment_distributional` |
-| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token and participant persistence, source divisions as a prior); `adjudicate` (model reading of near-threshold gaps) |
+| SEG-03 | Automatically extracted continuity signals | `segment_continuity` (lexical cohesion, rare-token and participant persistence, discourse marks of events, source divisions as a prior) |
 | COMP-01 | Ordered hierarchical composition | `compose` |
 | COMP-02 | Discontinuous resumption | `resume` (shared participants where extracted, else rare tokens) |
 | COMP-03 | Participant threads ported to originals | `threads` |
@@ -160,9 +169,10 @@ Report sample sizes and uncertainty. Establish measurable targets relative to re
 | ALIGN-01 | Independent cross-text discovery | `align` (pruning recall with `exhaustive_k`) |
 | ALIGN-02 | Sequence matching versus topical similarity | `order` |
 | REP-02 | Distributional matching | `views` (coverage and transport views) |
-| REP-03 | Source-grounded abstraction | `accounts` |
-| REP-04 | Relational representations | `relations` |
-| DIFF-01 | Contrast independent of cosine | `contrast` |
+| REP-03 | Source-grounded abstraction | `abstraction` (event renders, named and masked, against pooled vectors) |
+| REP-04 | Relational representations | `relations` (structure-mapping alignment of event sequences) |
+| REP-05 | Narrative chains | `narrative` (cloze against a frequency baseline) |
+| DIFF-01 | Contrast independent of cosine | `contrast` (structural differences, counterpart against control) |
 | RANK-01 | Calibration and boilerplate suppression | `calibrate` |
 | RANK-02 | Multi-view retrieval and reranking | `rank` |
 | ML-01 | Learned methods justified by observed failures | — |

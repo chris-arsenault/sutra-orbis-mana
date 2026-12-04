@@ -1,16 +1,18 @@
-"""Default parameters and the intrinsic, threading, porting and comparative discovery pipelines.
+"""Default parameters and the intrinsic, threading, porting, narrative, relational and
+comparative discovery pipelines.
 
 The defaults are untuned starting points from the design; experiments override them by name,
-and the entities, threads, compose, parallels and port build stages use them as declared here.
-Results are written through a recorder (backend.recording.Recorder), which enforces the data
-contract.
+and the build stages use them as declared here. Results are written through a recorder
+(backend.recording.Recorder), which enforces the data contract.
 """
 
+import math
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import align, boundaries, calibration, entities, hierarchy, lexical, ranking, readings, relations, signals
+from . import align, analogy, boundaries, calibration, contrast, entities, hierarchy, lexical, narrative, ranking, signals
 
 # Boundary evidence and boundary choice.
 SEGMENT = {
@@ -24,6 +26,8 @@ SEGMENT = {
     "section_weight": 0.0,           # source section breaks as a soft prior
     "entity_weight": 0.0,            # participant (entity and coreference chain) persistence across the gap
     "entity_scales": [4, 8],
+    "discourse_weight": 0.0,         # persistence of tense, mood, speakers, addressees and opening connectives
+    "discourse_scales": [2, 4],
     "method": "peaks",               # peaks | pelt
     "min_prominence": 1.0,           # in robust z units of the gap score
     "min_distance": 2,               # gaps between accepted peaks
@@ -95,34 +99,53 @@ PORT = {
     "min_coverage": 0.5,             # share of members that must have an aligned original unit
 }
 
-# Model readings (readings.py through backend/generation.py).
+# Machine translation of originals with no aligned English edition (backend/translation.py).
 TRANSLATE = {
     "generator": "haiku-5.5",
     "block_chars": 3000,             # consecutive passages of one section translated together
 }
-CONTRAST = {
-    "generator": "haiku-5.5",
-    "max_units": 40,                 # longer sides are not read; the count is reported
+
+# Narrative chains counted from extracted events (narrative.py).
+NARRATIVE = {
+    "roles": ["subj", "obj", "iobj"],  # argument roles that make protagonist slots
+    "document": "section",           # section | edition: the span within which slots pair
+    "window": 8,                     # later slots of the same protagonist paired with each slot
+    "min_count": 5,                  # a seed slot's count
+    "min_pair": 2,                   # co-occurrences a slot needs with every chain member to join
+    "min_score": 0.5,                # mean PMI a new slot adds per chain member
+    "max_size": 8,
+    "min_size": 3,
+    "max_seeds": 500,
+    "overlap": 0.5,                  # chains sharing more of their slots (Jaccard) than this collapse
+    "min_matched": 3,                # distinct chain slots a protagonist fills for an instance
 }
-ADJUDICATE = {
-    "enabled": False,                # compose asks the model about ambiguous gaps (paid, needs --spend-limit)
-    "generator": "haiku-5.5",
-    "band": 0.5,                     # peaks whose prominence is within this of SEGMENT min_prominence
-    "max_gaps": 50,
-    "width": 4,                      # units shown on each side of the gap
+
+# Structure-mapping alignment of event sequences (analogy.py).
+ANALOGY = {
+    "similarity": "distributional",  # distributional (learned from the counts) | exact (lemma identity)
+    "role_weight": 0.5,              # role agreement under the participant mapping beside predicate similarity
+    "threshold": 0.4,                # pair score an aligned pair must exceed
+    "gap_open": 0.5,
+    "gap_extend": 0.2,
+    "iterations": 5,                 # order/mapping alternations at most
+    "min_events": 3,                 # events each side needs
 }
-ACCOUNTS = {
-    "generator": "haiku-5.5",
-    "origins": ["segment"],          # which compositions get an account (origin prefix)
-    "max_units": 40,
-}
+
+# Cross-edition relations between compositions whose event sequences align.
 RELATIONS = {
-    "anonymize": True,               # role tokens instead of names in the rendered accounts
-    "k": 5,                          # nearest accounts in other editions matched per account
-    "min_events": 2,
-    "threshold": 0.5,                # event cosine a pair must exceed to score
-    "gap_open": 0.3,
-    "gap_extend": 0.1,
+    "origins": ["segment", "thread"],  # compositions compared (origin prefix)
+    "max_events": 300,               # longer compositions are not compared; the count is reported
+    "k": 5,                          # candidate compositions in other editions per composition
+    "max_df": 0.2,                   # predicates in more of the compositions than this do not retrieve
+    "min_pairs": 3,                  # aligned events in a reported relation
+    "shuffles": 20,                  # order-destroyed nulls per relation
+    "fdr": 0.05,
+    "seed": 0,
+}
+
+# Differences of the events on the two sides of each discovered parallel.
+CONTRAST = {
+    "max_events": 300,               # longer sides are not compared; the count is reported
 }
 
 
@@ -137,16 +160,13 @@ class Intrinsic:
     tops: list
     resumptions: list = field(default_factory=list)
     continuity: dict = field(default_factory=dict)
-    readings: dict = field(default_factory=dict)  # adjudicated gap -> decision, applied, was_cut, prominence
 
 
-def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants=None, adjudicator=None,
-              adjudicate=ADJUDICATE):
+def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants=None, discourse=None):
     """Segments, hierarchy and resumptions of one sequence. Participants (entities.Participants
     over seq.units) add participant persistence to the boundary evidence and serve as continuity
-    wherever a stage asks for entities; without them, continuity is rare-token overlap. An
-    adjudicator (a list of readings.adjudication tasks -> their decisions) reads the gaps whose
-    prominence lies near the cut threshold and may add or remove those cuts."""
+    wherever a stage asks for entities; without them, continuity is rare-token overlap. Discourse
+    marks (events.marks indexed the same way) add their persistence to the boundary evidence."""
     vocab = lexical.Vocabulary(seq.texts) if (segment.get("lexical_weight") or segment.get("persistence_weight")
                                              or compose.get("continuity_weight") or resume.get("enabled")) else None
 
@@ -155,20 +175,12 @@ def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants
             return participants
         return lexical.RareTokens(vocab or lexical.Vocabulary(seq.texts), params["rare_share"])
 
-    score, components = signals.evidence(seq, segment, vocab, participants)
+    score, components = signals.evidence(seq, segment, vocab, participants, discourse)
     if segment["method"] == "pelt":
         cuts, cut_evidence = boundaries.pelt(seq, segment["penalty"], segment["min_size"])
     else:
         cuts, cut_evidence = boundaries.peaks(score, segment["min_prominence"], segment["min_distance"],
                                               segment["min_size"])
-    read = {}
-    if adjudicator is not None:
-        gaps = readings.ambiguous(score, segment["min_prominence"], adjudicate["band"], adjudicate["max_gaps"])
-        tasks = [readings.adjudication(*readings.context(seq, k, adjudicate["width"])) for k in gaps]
-        cuts, read = readings.adjudicate(cuts, list(gaps), adjudicator(tasks) if tasks else [], len(seq),
-                                         segment["min_size"])
-        read = {k: {**v, "prominence": gaps[k]} for k, v in read.items()}
-        cut_evidence = {k: {**cut_evidence.get(k, {}), **({"reading": read[k]} if k in read else {})} for k in cuts}
     for k in cuts:
         cut_evidence[k] = {**cut_evidence.get(k, {}), "gap_score": _round(score[k]),
                            **{name: _round(values[k]) for name, values in components.items()}}
@@ -186,7 +198,7 @@ def intrinsic(seq, segment=SEGMENT, compose=COMPOSE, resume=RESUME, participants
         resuming = continuity(resume)
         used["resume"] = resuming.name
         found = hierarchy.resumptions(seq, segs, resume, resuming)[: resume["top"]]
-    return Intrinsic(score, components, cuts, cut_evidence, segs, nodes, tops, found, used, read)
+    return Intrinsic(score, components, cuts, cut_evidence, segs, nodes, tops, found, used)
 
 
 def _round(value):
@@ -238,33 +250,110 @@ def record_port(recorder, original, source, translation, origins, ported):
                                           "filled_count": len(ported["filled"]), "inversions": ported["inversions"]})
 
 
-def relational(accounts, renders, events, params=RELATIONS):
-    """Pairs of accounts in different editions that tell matching event sequences.
+def documents(events, section_of, how):
+    """One edition's events grouped into the documents narrative counts pair within: per source
+    section (section_of maps unit -> section) or the whole edition."""
+    if how == "edition":
+        return [events] if events else []
+    groups = defaultdict(list)
+    for e in events:
+        groups[section_of[e["unit"]]].append(e)
+    return [g for _, g in sorted(groups.items(), key=lambda kv: kv[1][0]["id"])]
 
-    accounts: (key, edition, account) triples; renders: one unit vector per account (its rendered
-    text); events: per account, one unit vector per event. Each account's `k` nearest accounts in
-    other editions by render cosine are matched by relations.match; pairs with aligned events are
-    returned once, best normalized score first."""
-    if len(accounts) < 2:
-        return []
-    matrix = np.asarray(renders)
-    editions = np.array([e for _, e, _ in accounts])
-    candidates = set()
-    for start in range(0, len(accounts), 1024):
-        block = matrix[start:start + 1024] @ matrix.T
-        for row, sims in enumerate(block):
-            i = start + row
-            sims = np.where(editions == editions[i], -np.inf, sims)
-            for j in np.argsort(-sims)[: params["k"]]:
-                if np.isfinite(sims[j]):
-                    candidates.add((min(i, int(j)), max(i, int(j))))
+
+def similarity(model, params=ANALOGY):
+    """The predicate similarity an alignment uses: learned from narrative counts, or identity."""
+    return model.similarity() if params["similarity"] == "distributional" and model is not None else narrative.exact
+
+
+def compare(left, right, similar, params=ANALOGY):
+    """Structure-mapping alignment of two event sequences with its differences, or None."""
+    found = analogy.align(left, right, similar, params)
+    if found is None:
+        return None
+    found.pop("matrix")
+    return {**found, "aligned": contrast.aligned(left, right, found),
+            "differences": contrast.differences(left, right, found)}
+
+
+def retrieve(subjects, params=RELATIONS):
+    """Candidate pairs of subjects (key, edition, events) in different editions: each subject's
+    k nearest by tf-idf cosine over predicate lemmas, through an inverted index; lemmas in more
+    than max_df of the subjects do not retrieve. Returns {(i, j): cosine} with i < j."""
+    bags = [Counter(e["lemma"] for e in events) for _, _, events in subjects]
+    df = Counter(lemma for bag in bags for lemma in bag)
+    n = len(subjects)
+    idf = {lemma: math.log(n / d) for lemma, d in df.items() if d <= params["max_df"] * n}
+    vectors = []
+    for bag in bags:
+        v = {lemma: (1 + math.log(c)) * idf[lemma] for lemma, c in bag.items() if lemma in idf}
+        norm = math.sqrt(sum(x * x for x in v.values())) or 1.0
+        vectors.append({lemma: x / norm for lemma, x in v.items()})
+    postings = defaultdict(list)
+    for i, v in enumerate(vectors):
+        for lemma, x in v.items():
+            postings[lemma].append((i, x))
+    found = {}
+    for i, v in enumerate(vectors):
+        scores = Counter()
+        for lemma, x in v.items():
+            for j, y in postings[lemma]:
+                if subjects[j][1] != subjects[i][1]:
+                    scores[j] += x * y
+        for j, s in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[: params["k"]]:
+            found[(min(i, j), max(i, j))] = round(s, 6)
+    return found
+
+
+def relational(subjects, similar, params=RELATIONS, align_params=ANALOGY):
+    """Pairs of subjects (key, edition, events) in different editions whose event sequences
+    align: retrieved candidates are aligned (analogy.align); each alignment's score is compared
+    with the same events in shuffled order, p from the extreme-value tail fitted to that null
+    (calibration.gumbel; the empirical p where the null has no spread), and Benjamini–Hochberg
+    holds the false-discovery rate across all of them. Returns dicts of left, right, retrieval cosine,
+    the alignment, its differences, the null, p and discovery, best per-pair score first."""
+    rng = np.random.default_rng(params["seed"])
     found = []
-    for i, j in sorted(candidates):
-        matched = relations.match(accounts[i][2], accounts[j][2], events[i], events[j], params)
-        if matched and matched["pairs"]:
-            found.append({"left": accounts[i][0], "right": accounts[j][0],
-                          "render_cosine": round(float(matrix[i] @ matrix[j]), 6), **matched})
+    for (i, j), cosine in sorted(retrieve(subjects, params).items()):
+        left, right = subjects[i][2], subjects[j][2]
+        result = analogy.align(left, right, similar, align_params)
+        if result is None or len(result["pairs"]) < params["min_pairs"]:
+            continue
+        matrix = result.pop("matrix")
+        scores = analogy.shuffled_scores(matrix, align_params, rng, params["shuffles"])
+        null = {**calibration.empirical(result["score"], scores), "gumbel": calibration.gumbel(result["score"], scores)}
+        # The extreme-value tail where the null has spread; otherwise the empirical p.
+        p = null["gumbel"]["p"] if null["gumbel"]["p"] is not None else null["p"]
+        found.append({"left": subjects[i][0], "right": subjects[j][0], "retrieval": cosine, **result,
+                      "aligned": contrast.aligned(left, right, result),
+                      "differences": contrast.differences(left, right, result), "shuffled": null, "p": p})
+    keep = calibration.benjamini_hochberg([f["p"] if f["p"] is not None else 1.0 for f in found], params["fdr"])
+    for f, k in zip(found, keep):
+        f["discovery"] = bool(k)
     return sorted(found, key=lambda f: (-f["normalized"], f["left"], f["right"]))
+
+
+def record_schemas(recorder, model, chains, events, texted, params=NARRATIVE):
+    """Write the narrative statistics and induced chains, and each chain's instances as
+    compositions of origin `schema`: the units of a protagonist's events that fill the chain's
+    slots, with skipped passages as gaps. events: {edition: [events]}; texted: {edition: unit
+    ids with text in order}. Returns the number of instances."""
+    slots, pairs = model.rows()
+    recorder.narrative(slots, pairs, chains)
+    count = 0
+    for edition in sorted(events):
+        position = {u: n for n, u in enumerate(texted[edition])}
+        for chain in chains:
+            for protagonist, hits in narrative.instances(chain["slots"], events[edition], params["roles"],
+                                                         params["min_matched"]):
+                units = sorted({events[edition][n]["unit"] for n in hits}, key=position.__getitem__)
+                gaps = [{"schema": chain["id"], "units": position[b] - position[a] - 1}
+                        for a, b in zip(units, units[1:]) if position[b] - position[a] > 1]
+                recorder.composition(edition, units, "schema", scale="schema", gap_evidence=gaps, evidence={
+                    "schema": chain["id"], "slots": chain["slots"], "protagonist": protagonist,
+                    "events": [events[edition][n]["id"] for n in hits]})
+                count += 1
+    return count
 
 
 def pair_anchors(a, b, k, method):

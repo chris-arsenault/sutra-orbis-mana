@@ -5,9 +5,12 @@ states evidence for each gap; containment is strict, so hierarchies are acyclic,
 may belong to several. Alignments pair units of two editions in order on both sides. Candidates
 are ranked retrieval results with every score that produced the rank. Participants are chains of
 mentions, each mention a character range of one unit's native text or of its translation, within
-one edition. Translations give one text per unit with text. Readings are a model's structured
-account of a subject (a composition key or a pair of them) whose citations name the subject's
-units. Every row names its run.
+one edition. Events are predicates with their arguments, each a character range of one unit (or
+its translation), arguments linked to the edition's chains and events linked to the events that
+govern their clauses. Narrative statistics are counts of protagonist slots and slot pairs; schemas
+are chains of slots induced from them. Analyses are computed structures over a subject (a
+composition key or two joined by '~'), such as an event alignment and its differences, whose
+citations name events. Translations give one text per unit with text. Every row names its run.
 Experiments (backend/harness.py) and the compose and parallels build stages write through this
 recorder, so both follow the same contract.
 """
@@ -27,8 +30,12 @@ OUTPUTS = {
     "candidates": "query,ranking,rank,target,scores",
     "chains": "edition_id,id,label,type,mentions,units,evidence",
     "mentions": "edition_id,unit,start,stop,chain,text,type,layer",
+    "events": "edition_id,id,unit,start,stop,lemma,text,layer,features,args,links",
+    "event_slots": "lemma,role,count",
+    "event_pairs": "a_lemma,a_role,b_lemma,b_role,count,before",
+    "schemas": "id,slots,score,evidence",
     "translations": "edition_id,unit,text",
-    "readings": "subject,task,output",
+    "analyses": "subject,task,output",
     "judgments": "subject,verdict,rationale,evidence,source",
 }
 
@@ -215,10 +222,70 @@ class Recorder:
         self._db.executemany("INSERT INTO translations VALUES(?,?,?,?)",
                              ((self.run, edition, u, t) for u, t in rows))
 
-    def reading(self, subject, task, output):
-        """Record a model reading of a subject: a composition key, or two joined by '~'."""
-        self._db.execute("INSERT INTO readings VALUES(?,?,?,?)",
+    def analysis(self, subject, task, output):
+        """Record a computed analysis of a subject: a composition key, or two joined by '~'."""
+        self._db.execute("INSERT INTO analyses VALUES(?,?,?,?)",
                          (self.run, subject, task, json.dumps(output, ensure_ascii=False, sort_keys=True)))
+
+    def narrative(self, slots, pairs, schemas):
+        """Record narrative statistics and induced schemas (discovery/narrative.py): slots as
+        (lemma, role, count), pairs as (a lemma, a role, b lemma, b role, count, times a came
+        first) with a before b in sorted order, schemas as dicts of id, slots, score, evidence.
+        Every slot a pair or schema names is counted."""
+        counted = {(lemma, role) for lemma, role, _ in slots}
+        if any(c < 1 for *_, c in slots):
+            raise ContractError("Slot counts are positive")
+        for a_lemma, a_role, b_lemma, b_role, count, before in pairs:
+            if (a_lemma, a_role) not in counted or (b_lemma, b_role) not in counted:
+                raise ContractError("A pair names counted slots")
+            if not (a_lemma, a_role) < (b_lemma, b_role) or not 0 <= before <= count or count < 1:
+                raise ContractError("A pair is ordered, counted, and its first-slot count is within its count")
+        for s in schemas:
+            if any(tuple(slot) not in counted for slot in s["slots"]):
+                raise ContractError(f"Schema {s['id']} names an uncounted slot")
+        self._db.executemany("INSERT INTO event_slots VALUES(?,?,?,?)", ((self.run, *row) for row in slots))
+        self._db.executemany("INSERT INTO event_pairs VALUES(?,?,?,?,?,?,?)", ((self.run, *row) for row in pairs))
+        self._db.executemany("INSERT INTO schemas VALUES(?,?,?,?,?)", (
+            (self.run, s["id"], json.dumps(s["slots"]), s["score"], json.dumps(s.get("evidence") or {}))
+            for s in schemas))
+
+    def events(self, edition, events, texts=None):
+        """Record an edition's events (entities.read): dicts of id, unit, start, stop, lemma, text,
+        features, args and links. The predicate and every argument are exactly the characters
+        [start, stop) of a unit of this edition's native text or, with `texts`, its translation;
+        an argument's chain is one of the edition's chains recorded in this run; a link names
+        another event of the edition. Ids increase in text order."""
+        self._edition(edition)
+        layer = "translation" if texts is not None else "native"
+        chains = {r[0] for r in self._db.execute("SELECT id FROM chains WHERE run=? AND edition_id=?",
+                                                  (self.run, edition))}
+        ids = [e["id"] for e in events]
+        if ids != sorted(set(ids)):
+            raise ContractError("Event ids are unique and increase in text order")
+        known, read = set(ids), {}
+
+        def check(unit, start, stop, text, what):
+            if self._locate(unit)[0] != edition:
+                raise ContractError(f"{what} unit {unit} is not in {edition}")
+            if unit not in read:
+                read[unit] = (texts.get(unit, "") if texts is not None else
+                              self._db.execute("SELECT text FROM units WHERE id=?", (unit,)).fetchone()[0])
+            if not 0 <= start < stop <= len(read[unit]) or read[unit][start:stop] != text:
+                raise ContractError(f"{what} {text!r} is not characters {start}:{stop} of {unit} ({layer})")
+
+        rows = []
+        for e in events:
+            check(e["unit"], e["start"], e["stop"], e["text"], "Predicate")
+            for a in e["args"]:
+                check(a["unit"], a["start"], a["stop"], a["text"], "Argument")
+                if a["chain"] is not None and a["chain"] not in chains:
+                    raise ContractError(f"Argument names unknown chain {a['chain']}")
+            if any(link["to"] not in known or link["to"] == e["id"] for link in e["links"]):
+                raise ContractError(f"Event {e['id']} links to an unknown event")
+            rows.append((self.run, edition, e["id"], e["unit"], e["start"], e["stop"], e["lemma"], e["text"], layer,
+                         json.dumps(e["features"], sort_keys=True), json.dumps(e["args"], ensure_ascii=False),
+                         json.dumps(e["links"], ensure_ascii=False)))
+        self._db.executemany("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
 
     def participants(self, edition, chains, mentions, texts=None):
         """Record an edition's participant chains and their mentions.

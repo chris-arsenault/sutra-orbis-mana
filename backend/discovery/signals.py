@@ -98,11 +98,13 @@ def section_changes(seq):
     return np.array([float(a != b) for a, b in zip(seq.sections, seq.sections[1:])])
 
 
-def evidence(seq, params, vocab=None, participants=None):
+def evidence(seq, params, vocab=None, participants=None, discourse=None):
     """Every configured signal at every scale, standardized, plus the combined gap score.
 
     Participant persistence (entities.Participants over the sequence's units) joins when
-    params["entity_weight"] is set and participants are given. Returns (score per gap,
+    params["entity_weight"] is set and participants are given; discourse-mark persistence
+    (tense, mood, speakers and addressees, sentence-opening connectives: events.marks indexed
+    the same way) when params["discourse_weight"] is set and discourse is given. Returns (score per gap,
     {name: standardized array}). A gap's score is the weighted mean of the available standardized
     signals; a gap with none has score nan."""
     components, weights = {}, {}
@@ -125,6 +127,10 @@ def evidence(seq, params, vocab=None, participants=None):
         for w in params["entity_scales"]:
             components[f"entities@{w}"] = standardize(participants.persistence(w))
             weights[f"entities@{w}"] = params["entity_weight"] / len(params["entity_scales"])
+    if params.get("discourse_weight") and discourse is not None:
+        for w in params["discourse_scales"]:
+            components[f"discourse@{w}"] = standardize(discourse.persistence(w))
+            weights[f"discourse@{w}"] = params["discourse_weight"] / len(params["discourse_scales"])
     if params.get("section_weight"):
         components["section"] = section_changes(seq)
         weights["section"] = params["section_weight"]

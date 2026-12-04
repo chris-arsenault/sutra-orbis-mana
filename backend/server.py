@@ -122,6 +122,8 @@ def api(db, path, q):
         return compositions.containing(db, q["unit"])
     if path == "/api/participants":
         return compositions.participants(db, q["unit"])
+    if path == "/api/events":
+        return compositions.events(db, q["unit"])
     if path == "/api/translations":
         return compositions.translations(db, q["edition"], q.get("section"))
     if path == "/api/composition":

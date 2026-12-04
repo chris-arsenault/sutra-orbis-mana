@@ -40,6 +40,11 @@ def connect(path=None):
         # Mentions may point into a unit's translation rather than its native text.
         with db:
             db.execute("ALTER TABLE mentions ADD COLUMN layer TEXT NOT NULL DEFAULT 'native'")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='readings'").fetchone() and not db.execute(
+            "SELECT 1 FROM readings LIMIT 1").fetchone():
+        # Model readings were replaced by computed analyses before any were recorded.
+        with db:
+            db.execute("DROP TABLE readings")
     db.executescript(INDEXES)
     return db
 
@@ -108,7 +113,17 @@ CREATE TABLE IF NOT EXISTS mentions(run INTEGER NOT NULL REFERENCES runs, editio
  layer TEXT NOT NULL DEFAULT 'native', PRIMARY KEY(run,unit,start,stop,chain));
 CREATE TABLE IF NOT EXISTS translations(run INTEGER NOT NULL REFERENCES runs, edition_id TEXT NOT NULL,
  unit TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(run,unit));
-CREATE TABLE IF NOT EXISTS readings(run INTEGER NOT NULL REFERENCES runs, subject TEXT NOT NULL, task TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS events(run INTEGER NOT NULL REFERENCES runs, edition_id TEXT NOT NULL, id INTEGER NOT NULL,
+ unit TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, lemma TEXT NOT NULL, text TEXT NOT NULL,
+ layer TEXT NOT NULL, features TEXT NOT NULL, args TEXT NOT NULL, links TEXT NOT NULL, PRIMARY KEY(run,edition_id,id));
+CREATE TABLE IF NOT EXISTS event_slots(run INTEGER NOT NULL REFERENCES runs, lemma TEXT NOT NULL, role TEXT NOT NULL,
+ count INTEGER NOT NULL, PRIMARY KEY(run,lemma,role));
+CREATE TABLE IF NOT EXISTS event_pairs(run INTEGER NOT NULL REFERENCES runs, a_lemma TEXT NOT NULL, a_role TEXT NOT NULL,
+ b_lemma TEXT NOT NULL, b_role TEXT NOT NULL, count INTEGER NOT NULL, before INTEGER NOT NULL,
+ PRIMARY KEY(run,a_lemma,a_role,b_lemma,b_role));
+CREATE TABLE IF NOT EXISTS schemas(run INTEGER NOT NULL REFERENCES runs, id INTEGER NOT NULL, slots TEXT NOT NULL,
+ score REAL NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(run,id));
+CREATE TABLE IF NOT EXISTS analyses(run INTEGER NOT NULL REFERENCES runs, subject TEXT NOT NULL, task TEXT NOT NULL,
  output TEXT NOT NULL, PRIMARY KEY(run,subject,task));
 CREATE TABLE IF NOT EXISTS generations(key TEXT PRIMARY KEY, generator TEXT NOT NULL, task TEXT NOT NULL,
  output TEXT NOT NULL, prompt_tokens INTEGER, completion_tokens INTEGER, usd REAL, at TEXT NOT NULL);
@@ -126,7 +141,8 @@ CREATE INDEX IF NOT EXISTS alignments_by_edition ON alignments(left_edition,righ
 CREATE INDEX IF NOT EXISTS mentions_by_unit ON mentions(unit,run);
 CREATE INDEX IF NOT EXISTS mentions_by_chain ON mentions(run,edition_id,chain);
 CREATE INDEX IF NOT EXISTS translations_by_unit ON translations(unit,run);
-CREATE INDEX IF NOT EXISTS readings_by_subject ON readings(subject,run);
+CREATE INDEX IF NOT EXISTS events_by_unit ON events(unit,run);
+CREATE INDEX IF NOT EXISTS analyses_by_subject ON analyses(subject,run);
 """
 
 

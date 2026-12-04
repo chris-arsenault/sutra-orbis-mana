@@ -1,37 +1,69 @@
-"""Shared pieces of experiment modules: sequences, references, summaries and accounts."""
+"""Shared pieces of experiment modules: sequences, references, summaries and events."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import combinations
 
 import numpy as np
 
-from ..discovery import boundaries, metrics, readings, recipe
+from ..discovery import boundaries, metrics, recipe
+from ..discovery.entities import Participants
+from ..discovery.events import marks
+from ..discovery.narrative import Model
 
 
 def segments(ctx, edition, seq):
-    """The edition's segments under the recipe defaults, with its participants where extracted."""
-    return recipe.intrinsic(seq, participants=ctx.participants(edition, seq.units)).segments
+    """The edition's segments under the recipe defaults, with its participants and discourse
+    marks where extracted."""
+    return recipe.intrinsic(seq, participants=ctx.participants(edition, seq.units),
+                            discourse=discourse(ctx, edition, seq.units)).segments
 
 
-def accounts(ctx, seq, spans, spec, max_units):
-    """{span: account} for the spans of at most max_units, read by a declared generator."""
-    kept = [(a, b) for a, b in spans if b - a <= max_units]
-    tasks = [readings.account(list(zip(seq.units[a:b], seq.texts[a:b]))) for a, b in kept]
-    return dict(zip(kept, ctx.generate(spec, tasks) if tasks else []))
+def discourse(ctx, edition, units):
+    """The edition's discourse marks (events.marks) indexed by `units`, or None without events."""
+    events = ctx.events(edition)
+    return Participants(units, marks(events), {}, name="discourse") if events else None
+
+
+def by_unit(events):
+    out = defaultdict(list)
+    for e in events:
+        out[e["unit"]].append(e)
+    return out
+
+
+def span_events(grouped, units):
+    """The events of these units in order."""
+    return [e for u in units for e in grouped.get(u, ())]
+
+
+def narrative_model(ctx, params, editions=None):
+    """Narrative counts over the slice's events (or those of `editions`), grouped into documents
+    as params["document"] says."""
+    documents = []
+    for edition in editions or ctx.editions:
+        section_of = {u["id"]: u["section"] for u in ctx.units(edition)}
+        documents += recipe.documents(ctx.events(edition), section_of, params["document"])
+    return Model.count(documents, params["roles"], params["window"])
+
+
+def labels(ctx, edition):
+    """{chain: label} of the edition's participants."""
+    found = ctx.participants(edition)
+    return found.labels if found is not None else {}
 
 
 def counterparts(ctx, left, right, left_spans, right_spans):
     """{left span: right span} where the right span holds most of the units aligned by native
-    reference with the left span's units; spans without aligned units have none."""
+    reference with the left span's units; spans without aligned units in the given right spans
+    have none."""
     mapping = ctx.aligned(left.edition, right.edition)
-    where = {u: i for i, u in enumerate(right.units)}
     owner = {}
     for n, (a, b) in enumerate(right_spans):
-        for k in range(a, b):
-            owner[k] = n
+        for u in right.units[a:b]:
+            owner[u] = n
     out = {}
     for a, b in left_spans:
-        hits = Counter(owner[where[t]] for u in left.units[a:b] for t in mapping.get(u, ()) if t in where)
+        hits = Counter(owner[t] for u in left.units[a:b] for t in mapping.get(u, ()) if t in owner)
         if hits:
             out[(a, b)] = right_spans[hits.most_common(1)[0][0]]
     return out

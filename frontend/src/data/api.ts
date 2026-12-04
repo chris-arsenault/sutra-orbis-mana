@@ -108,41 +108,93 @@ export interface CompositionDetail extends CompositionSummary {
   stage: { stage: string; scope: string } | null;
   run: number;
   parallels: Parallel[];
-  account: Account | null;
   relations: Relation[];
 }
-/** A model's cited account of a span (accounts stage); every item names the passages it rests on. */
-export interface Account {
-  participants: { name: string; role: string; units: string[] }[];
-  events: { agent: string; action: string; patient: string; units: string[] }[];
-  claims: { statement: string; units: string[] }[];
-  outcomes: { statement: string; units: string[] }[];
-  dropped: number;
+/** An argument of an extracted event: its dependency role, words and participant chain. */
+export interface EventArgument {
+  role: string;
+  lemma: string;
+  text: string;
+  chain: number | null;
+  inherited: boolean;
+  unit: string;
+  start: number;
+  stop: number;
+  label: string | null;
 }
-/** Two accounts whose event sequences align (relations stage). */
-export interface Relation {
-  other: string;
-  side: "left" | "right";
+/** A predicate with its arguments, read from a dependency parse (entities stage). */
+export interface EventItem {
+  edition_id: string;
+  id: number;
+  unit: string;
+  start: number;
+  stop: number;
+  lemma: string;
+  text: string;
+  layer: "native" | "translation";
+  features: {
+    polarity: "positive" | "negative";
+    voice: "active" | "passive";
+    tense: string | null;
+    mood: string | null;
+    verb_form: string | null;
+    modal: string[];
+    copula: boolean;
+    lead: string | null;
+  };
+  args: EventArgument[];
+  links: { rel: string; to: number; mark: string[] }[];
+  via: string | null;
+}
+/** An event as an analysis cites it: where its predicate stands in the source text. */
+export interface CitedEvent {
+  event: number;
+  unit: string;
+  start: number;
+  stop: number;
+  text: string;
+  lemma: string;
+}
+type Side = "left" | "right";
+/** Mood and modal auxiliaries of an event. */
+type Modality = [string | null, string[]];
+/** A structural difference of an event alignment, cited on both sides. */
+export type Difference = { left: CitedEvent[]; right: CitedEvent[] } & (
+  | { kind: "polarity"; values: [string, string] }
+  | { kind: "modality"; values: [Modality, Modality] }
+  | { kind: "reversal"; roles: [string, string][] }
+  | { kind: "substitution"; role: string; chains: [number, number]; mapped_to: [number | null, number | null] }
+  | { kind: "unmatched argument"; role: string; side: Side; chain: number }
+  | { kind: "omission"; side: Side }
+  | { kind: "continuation" }
+);
+/** A structure-mapping alignment of two event sequences with its participant mapping and
+ * differences (contrast and relations stages). */
+export interface EventComparison {
   pairs: [number, number, number][];
+  score: number;
   normalized: number;
   coverage: [number, number];
-  role_consistency: number | null;
-  render_cosine: number;
+  mapping: [number, number, number][];
+  iterations: number;
+  converged: boolean;
+  preserved_links: number;
+  aligned: { left: CitedEvent; right: CitedEvent; score: number }[];
+  differences: Difference[];
+  via: [string | null, string | null];
+  labels: [Record<string, string | null>, Record<string, string | null>];
 }
-export interface ContrastPoint {
-  kind: "shared" | "different" | "contradictory";
-  statement: string;
-  left: string[];
-  right: string[];
-}
-/** A contrast of two aligned spans, read in both orders (contrast stage). */
-export interface Contrast {
-  relation: string;
-  agree: boolean;
-  relations: [string, string];
-  points: ContrastPoint[];
-  points_swapped: ContrastPoint[];
-  dropped: number;
+export type Contrast = EventComparison;
+/** Two compositions in different editions whose event sequences align (relations stage). */
+export interface Relation extends EventComparison {
+  other: string;
+  side: "left" | "right";
+  left: string;
+  right: string;
+  retrieval: number;
+  shuffled: { z: number | null; p: number | null; mean: number | null; null: number };
+  p: number | null;
+  discovery: boolean;
 }
 export interface Participant {
   edition_id: string;

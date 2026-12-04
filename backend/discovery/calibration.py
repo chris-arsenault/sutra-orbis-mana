@@ -57,6 +57,21 @@ def empirical(score, null):
             "mean": round(float(null.mean()), 6), "null": int(null.size)}
 
 
+def gumbel(score, null):
+    """The upper tail of a Gumbel (extreme-value) distribution fitted to the null by moments: the
+    form local-alignment maxima take (Karlin & Altschul 1990), so p is not floored at
+    1 / (1 + null size) as the empirical p is. Returns {"mu", "beta", "p"}, with p None when the
+    null has no spread."""
+    null = np.asarray(null, dtype=float)
+    spread = null.std() if null.size else 0.0
+    if spread <= 0:
+        return {"mu": None, "beta": None, "p": None}
+    beta = spread * np.sqrt(6) / np.pi
+    mu = null.mean() - 0.5772156649 * beta
+    p = -np.expm1(-np.exp(-(score - mu) / beta))
+    return {"mu": round(float(mu), 6), "beta": round(float(beta), 6), "p": float(f"{p:.6g}")}
+
+
 def benjamini_hochberg(pvalues, q):
     """Which hypotheses survive false-discovery control at level q, in input order."""
     p = np.asarray(pvalues, dtype=float)

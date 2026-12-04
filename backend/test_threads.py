@@ -12,7 +12,7 @@ from . import compositions, corpus, pipeline
 from .discovery import hierarchy, recipe
 from .discovery.entities import Participants, members_of, threads
 from .discovery.port import port
-from .entities import blocks, participants
+from .entities import blocks, read
 from .pipeline import Build
 from .recording import ContractError, Recorder
 from .test_discovery import sequence, topics, unit
@@ -79,7 +79,7 @@ class ExtractionTests(unittest.TestCase):
         self.addCleanup(db.close)
         editions(db, {"g": ("en", texts)})
         units = [dict(r) for r in db.execute("SELECT id,section,text FROM units ORDER BY pos")]
-        chains, mentions, stats = participants(units, FakeAnnotator(), max_chars=200)
+        chains, mentions, _, stats = read(units, FakeAnnotator(), max_chars=200)
         self.assertEqual(stats["blocks"], 2)
         by_label = {c["label"]: c for c in chains}
         self.assertEqual(set(by_label), {"Abram", "Lot", "Egypt"})

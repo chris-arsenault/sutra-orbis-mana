@@ -1,57 +1,50 @@
 """REP-04: do ordered event sequences relate spans across editions independently of wording?
 
-Accounts of each slice edition's segments (as in REP-03) give events in narrated order. Each
-account's nearest accounts in other editions by rendered-text cosine are matched event by event
-with affine-gap local alignment over event-vector similarity (recipe.relational). Reported per
-edition pair: relations found, their coverage and role consistency, and, where the pair is
-aligned by native reference, how many relations join counterparts and how many counterparts are
-related. Relations are recorded as readings of the pair."""
+Narrative counts over the slice's events give the learned predicate similarity (or lemma
+identity, with analogy similarity "exact"). Each slice edition's segments become event
+sequences; candidates in other editions are retrieved by tf-idf over predicate lemmas and aligned
+by structure mapping (recipe.relational): ordered event alignment with a one-to-one participant
+mapping, an order-destroyed null and false-discovery control. Reported per edition pair:
+relations, discoveries, their coverage and mapped participants, and, where the pair is aligned
+by native reference, how many relations join counterparts and how many counterparts are related.
+Relations are recorded as analyses of the pair."""
 
 from itertools import combinations
 
 import numpy as np
 
-from ..discovery import recipe, relations
+from ..discovery import recipe
 from . import common
 
 EXPERIMENT = "REP-04"
-PARAMS = {"space": "qwen3-8b-1024", "generator": recipe.ACCOUNTS["generator"],
-          "max_units": recipe.ACCOUNTS["max_units"], "relations": recipe.RELATIONS}
+PARAMS = {"space": "qwen3-8b-1024", "narrative": recipe.NARRATIVE, "analogy": recipe.ANALOGY,
+          "relations": recipe.RELATIONS}
 SPACE_PARAMS = ("space",)
-GENERATOR_PARAMS = ("generator",)
 
 
 def run(ctx):
     seqs = common.sequences(ctx)
-    params = ctx.params["relations"]
-    items, keys = [], {}
+    params = ctx.params
+    similar = recipe.similarity(common.narrative_model(ctx, params["narrative"]), params["analogy"])
+    subjects, keys = [], {}
     for edition, seq in seqs.items():
-        spans = common.segments(ctx, edition, seq)
-        for span, account in common.accounts(ctx, seq, spans, ctx.params["generator"], ctx.params["max_units"]).items():
-            key = ctx.key(ctx.composition(edition, seq.units[span[0]:span[1]], "segment:account", scale="segment"))
-            ctx.reading(key, "account", account)
-            keys[key] = (edition, span)
-            items.append((key, edition, account))
-    if len(items) < 2:
-        ctx.metric("accounts", len(items))
-        return
-    renders = ctx.text_vectors([relations.render(a, params["anonymize"]) or "(no account)" for _, _, a in items],
-                               ctx.params["space"], "en")
-    texts = [relations.events(a, params["anonymize"]) for _, _, a in items]
-    flat = sorted({t for ts in texts for t in ts})
-    by_text = dict(zip(flat, ctx.text_vectors(flat, ctx.params["space"], "en"))) if flat else {}
-    events = [np.asarray([by_text[t] for t in ts]).reshape(len(ts), -1) for ts in texts]
-    found = recipe.relational(items, renders, events, params)
+        grouped = common.by_unit(ctx.events(edition))
+        for a, b in common.segments(ctx, edition, seq):
+            events = common.span_events(grouped, seq.units[a:b])
+            if params["analogy"]["min_events"] <= len(events) <= params["relations"]["max_events"]:
+                key = ctx.key(ctx.composition(edition, seq.units[a:b], "segment:events", scale="segment"))
+                keys[key] = (edition, (a, b))
+                subjects.append((key, edition, events))
+    found = recipe.relational(subjects, similar, params["relations"], params["analogy"])
     for f in found:
-        ctx.reading(f"{f['left']}~{f['right']}", "relation", f)
-    ctx.metric("accounts", len(items))
+        ctx.analysis(f"{f['left']}~{f['right']}", "relation", f)
+    ctx.metric("subjects", len(subjects))
     for left, right in combinations(sorted(seqs), 2):
         pair = [f for f in found if {keys[f["left"]][0], keys[f["right"]][0]} == {left, right}]
-        summary = {"relations": len(pair),
+        summary = {"relations": len(pair), "discoveries": sum(f["discovery"] for f in pair),
                    "coverage_median": float(np.median([min(f["coverage"]) for f in pair])) if pair else None,
-                   "role_consistency_median": float(np.median([f["role_consistency"] for f in pair
-                                                               if f["role_consistency"] is not None] or [np.nan]))}
-        spans = {e: [s for k, (x, s) in keys.items() if x == e] for e in (left, right)}
+                   "mapped_median": float(np.median([len(f["mapping"]) for f in pair])) if pair else None}
+        spans = {e: [s for x, s in keys.values() if x == e] for e in (left, right)}
         truth = common.counterparts(ctx, seqs[left], seqs[right], spans[left], spans[right])
         if truth:
             joined = {(keys[f["left"]][1], keys[f["right"]][1]) if keys[f["left"]][0] == left
