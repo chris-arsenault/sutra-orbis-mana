@@ -12,6 +12,11 @@ on:
       - backend/test_databricks.py
       - requirements-databricks.txt
   workflow_dispatch:
+    inputs:
+      module:
+        description: Existing experiment module to run on lakehouse-dev
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,6 +28,7 @@ concurrency:
 env:
   DATABRICKS_HOST: https://dbc-26ad6f82-50f2.cloud.databricks.com
   DATABRICKS_CLIENT_ID: eadf073b-b9a6-4c35-a50b-2bb62b6bee0e
+  TF_VAR_databricks_client_id: eadf073b-b9a6-4c35-a50b-2bb62b6bee0e
   DATABRICKS_AUTH_TYPE: env-oidc
 
 jobs:
@@ -55,7 +61,9 @@ jobs:
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
 
-      - name: Verify experiment publishing with synthetic data
+      - name: Verify or run an experiment
+        env:
+          EXPERIMENT_MODULE: ${{ inputs.module }}
         run: |
           set -euo pipefail
           grep -Ev '^(torch|stanza|transformers|peft)==' requirements.txt |
@@ -69,4 +77,11 @@ jobs:
             --duration-seconds 300 --query WebIdentityToken --output text)
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
-          python -m unittest backend.test_databricks.DatabricksTests.test_workspace_delta_and_mlflow
+          export SUTRA_EXPERIMENT_INPUT_SNAPSHOT="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-inputs/lakehouse-dev-v1"
+          if [[ -n "$EXPERIMENT_MODULE" ]]; then
+            python -m backend.databricks_inputs load lakehouse-dev "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT"
+            python -m backend experiment run "$EXPERIMENT_MODULE" --slice lakehouse-dev
+          else
+            python -m unittest backend.test_databricks.DatabricksTests.test_workspace_delta_and_mlflow
+            python -m backend.databricks_inputs verify lakehouse-dev "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT"
+          fi

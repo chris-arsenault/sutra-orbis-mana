@@ -2,7 +2,7 @@
 
 ## Constraints
 
-Keep the corpus, database and UI on the local research system. Embedding requests go to the local embedder or through OpenRouter, restricted to zero-data-retention hosts. Paid embedding runs only with an explicit `--spend-limit` and is recorded in the `spend` table; do not raise `DAILY_LIMIT` or bypass the budget. Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
+Keep the research reader and legacy corpus database local. The Databricks experiment workflow reads the authorized development slice from private project Delta storage and publishes results to Unity Catalog and managed MLflow. Embedding requests go to the local embedder or through OpenRouter, restricted to zero-data-retention hosts. Paid embedding runs only with an explicit `--spend-limit` and is recorded in the `spend` table; do not raise `DAILY_LIMIT` or bypass the budget. Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
 
 ## Project
 

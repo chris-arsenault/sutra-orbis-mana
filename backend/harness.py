@@ -238,6 +238,8 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
         generator(spec)  # an unknown name fails before the run starts
     role = getattr(module, "ROLE", "discovery")
     inputs = {"code": module_digest(module), "slice": slice_inputs(db, slice_), "spaces": sorted(spaces)}
+    if snapshot := os.environ.get("SUTRA_EXPERIMENT_INPUT_SNAPSHOT"):
+        inputs["lakehouse_snapshot"] = snapshot
     if generators:
         inputs["generators"] = sorted(generator_key(generator(s)) for s in generators)
     if role == "evaluation":

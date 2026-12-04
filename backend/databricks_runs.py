@@ -44,28 +44,33 @@ def milliseconds(value):
     return int(datetime.fromisoformat(value).timestamp() * 1000)
 
 
+def register_delta(client, table, uri):
+    try:
+        existing = client.tables.get(table)
+    except NotFound:
+        catalog, schema, name = table.split(".")
+        fields = json.loads(DeltaTable(uri).schema().to_json())["fields"]
+        types = {"long": (ColumnTypeName.LONG, "bigint"), "string": (ColumnTypeName.STRING, "string"),
+                 "double": (ColumnTypeName.DOUBLE, "double"), "binary": (ColumnTypeName.BINARY, "binary")}
+        columns = [ColumnInfo(name=field["name"], position=position, nullable=field["nullable"],
+                              type_name=types[field["type"]][0], type_text=types[field["type"]][1],
+                              type_json=json_value(field)) for position, field in enumerate(fields)]
+        try:
+            return client.tables.create(name, catalog, schema, TableType.EXTERNAL, DataSourceFormat.DELTA,
+                                        uri, columns=columns)
+        except ResourceAlreadyExists:
+            existing = client.tables.get(table)
+    if existing.storage_location.rstrip("/") != uri.rstrip("/"):
+        raise ValueError(f"Unity Catalog table {table} points to a different Delta location")
+    return existing
+
+
 class ExperimentStore:
     def __init__(self, client, experiment, uri, table):
         self.client = client
         self.experiment = experiment
         self.uri = uri
         self.table = table
-
-    def register(self):
-        try:
-            self.client.tables.get(self.table)
-        except NotFound:
-            catalog, schema, name = self.table.split(".")
-            columns = []
-            for position, field in enumerate(SCHEMA):
-                sql_type = "bigint" if field.type == pa.int64() else "string"
-                columns.append(ColumnInfo(name=field.name, position=position, type_text=sql_type,
-                                          type_name=ColumnTypeName.LONG if sql_type == "bigint" else ColumnTypeName.STRING))
-            try:
-                self.client.tables.create(name, catalog, schema, TableType.EXTERNAL, DataSourceFormat.DELTA,
-                                          self.uri, columns=columns)
-            except ResourceAlreadyExists:
-                self.client.tables.get(self.table)
 
     def publish(self, db, run_id, recorded=None):
         run = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (run_id,)).fetchone()
@@ -84,7 +89,7 @@ class ExperimentStore:
             }
             write_deltalake(self.uri, pa.Table.from_pylist([row], schema=SCHEMA), mode="overwrite",
                             predicate=f"run_key = '{key}'")
-        self.register()
+        register_delta(self.client, self.table, self.uri)
         self.track(run, key)
 
     def track(self, run, key):

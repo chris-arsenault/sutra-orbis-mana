@@ -35,6 +35,10 @@ provider "aws" {
 
 provider "databricks" {}
 
+variable "databricks_client_id" {
+  type = string
+}
+
 locals {
   account_id   = "559098897826"
   bucket       = "ahara-sutra-orbis-mana-${local.account_id}"
@@ -147,6 +151,18 @@ resource "databricks_catalog" "sutra" {
 resource "databricks_schema" "research" {
   catalog_name = databricks_catalog.sutra.name
   name         = "research"
+}
+
+resource "databricks_grant" "external_schema" {
+  schema     = databricks_schema.research.id
+  principal  = var.databricks_client_id
+  privileges = ["EXTERNAL_USE_SCHEMA"]
+}
+
+resource "databricks_grant" "external_location" {
+  external_location = databricks_external_location.lakehouse.id
+  principal         = var.databricks_client_id
+  privileges        = ["EXTERNAL_USE_LOCATION"]
 }
 
 resource "databricks_mlflow_experiment" "research" {

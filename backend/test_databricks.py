@@ -37,6 +37,7 @@ class DatabricksTests(unittest.TestCase):
         info.run_id = "example"
         with TemporaryDirectory() as temporary, closing(corpus.connect(":memory:")) as db:
             uri = str(Path(temporary) / "experiment-runs")
+            client.tables.get.return_value.storage_location = uri
             store = ExperimentStore(client, "42", uri, "sutra_orbis_mana.research.experiment_runs")
 
             def mark_finished(**kwargs):
