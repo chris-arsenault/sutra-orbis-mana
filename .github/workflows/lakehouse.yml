@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/lakehouse.yml
       - infrastructure/terraform/**
+      - backend/databricks_inputs.py
       - backend/databricks_runs.py
       - backend/harness.py
       - backend/test_databricks.py
@@ -39,6 +40,10 @@ jobs:
           role-to-assume: arn:aws:iam::559098897826:role/ahara-sutra-orbis-mana-databricks
           aws-region: us-west-2
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
       - name: Apply project storage and MLflow
         working-directory: infrastructure/terraform
         run: |
@@ -49,3 +54,19 @@ jobs:
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
+
+      - name: Verify experiment publishing with synthetic data
+        run: |
+          set -euo pipefail
+          rg -v '^(torch|stanza|transformers|peft)==' requirements.txt |
+            python -m pip install -r /dev/stdin -r requirements-databricks.txt
+          setup=$(terraform -chdir=infrastructure/terraform output -json experiment)
+          export SUTRA_MLFLOW_EXPERIMENT_ID=$(jq -er '.experiment_id' <<< "$setup")
+          export SUTRA_EXPERIMENT_DELTA_URI=$(jq -er '.delta_uri' <<< "$setup")
+          export SUTRA_EXPERIMENT_TABLE="$(jq -er '.schema' <<< "$setup").experiment_runs"
+          export SUTRA_DATA="$RUNNER_TEMP/sutra"
+          token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
+            --duration-seconds 300 --query WebIdentityToken --output text)
+          echo "::add-mask::$token"
+          export DATABRICKS_OIDC_TOKEN="$token"
+          python -m unittest backend.test_databricks.DatabricksTests.test_workspace_delta_and_mlflow

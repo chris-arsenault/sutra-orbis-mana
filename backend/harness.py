@@ -21,6 +21,7 @@ Evaluation judgments are reachable only from evaluation modules, so discovery co
 import hashlib
 import importlib
 import json
+import os
 import sys
 from itertools import groupby
 from pathlib import Path
@@ -243,11 +244,20 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
         inputs["judgments"] = fingerprint(judgments(db))
     scope = f"{module.EXPERIMENT}/{name}/{slice_name}"
     print_ = fingerprint("experiment", scope, params, inputs)
+    tracking = None
+    if any(os.environ.get(name) for name in (
+        "SUTRA_MLFLOW_EXPERIMENT_ID", "SUTRA_EXPERIMENT_DELTA_URI", "SUTRA_EXPERIMENT_TABLE",
+    )):
+        from .databricks_runs import from_environment
+
+        tracking = from_environment()
     if not force:
         existing = db.execute(
             """SELECT id FROM runs WHERE stage='experiment' AND fingerprint=? AND output IS NOT NULL
             ORDER BY id DESC LIMIT 1""", (print_,)).fetchone()
         if existing:
+            if tracking:
+                tracking.publish(db, existing[0])
             return existing[0], True
     with db:
         run = db.execute(
@@ -275,7 +285,14 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
             db.execute("UPDATE runs SET stats=?,finished=? WHERE id=?",
                        (json.dumps({"error": f"{type(error).__name__}: {error}", "spend": round(budget.spent, 6)}),
                         now(), run))
+        if tracking and isinstance(error, Exception):
+            try:
+                tracking.publish(db, run)
+            except Exception as tracking_error:
+                log(f"Databricks tracking failed for run {run}: {tracking_error}")
         raise
+    if tracking:
+        tracking.publish(db, run, recorded)
     return run, False
 
 
