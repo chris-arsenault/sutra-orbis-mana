@@ -101,7 +101,7 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 ## Research experiments
 
-The **Lakehouse** workflow runs an existing experiment module on `lakehouse-dev` when dispatched with its module name. That slice contains the public-domain Legge Analects, Legge Dao and Renouf Book of the Dead, with cached vectors loaded from the project Delta snapshot. The workflow records results in `sutra_orbis_mana.research.experiment_runs` and tracks parameters and metrics in the workspace's **Sutra Orbis Mana** MLflow experiment. A dispatch with no module verifies the integration with a synthetic run and checks the input snapshot. The runner uses the existing spend guard without a paid-call limit.
+The **Lakehouse** workflow runs an existing experiment module on `lakehouse-dev` when dispatched with its module name. That slice contains the public-domain Legge Analects, Legge Dao and Renouf Book of the Dead, with cached vectors loaded from the project Delta snapshot. The workflow records results in `sutra_orbis_mana.research.experiment_runs` and tracks parameters and metrics in the workspace's **Sutra Orbis Mana** MLflow experiment. A dispatch with no module verifies the integration with a synthetic run and checks the input snapshot. The existing spend guard refuses uncached paid calls in this workflow.
 
 Discovery methods live in `backend/discovery/` as functions over ordered unit vectors and texts:
 - multiscale boundary evidence and boundary choice;
