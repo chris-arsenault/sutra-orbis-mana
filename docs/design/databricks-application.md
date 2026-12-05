@@ -12,11 +12,11 @@ Sutra Orbis Mana keeps its data in Unity Catalog managed Delta tables and tracks
 
 ### Expected write-side cost
 
-Prices: AWS Premium, US West (Oregon), from Databricks' pricing data on 2026-12-05. Serverless jobs cost $0.35/DBU. Serverless notebooks cost $0.75/DBU. Serverless bills with a one-minute minimum and does not bill VM startup. Corpus volume: 645,401 passages and 62.6M characters, 25.7M of them English. Embedding inputs are about 35M tokens for passages and 70M for windows. Those figures use the legacy run's measured tokens per character for six languages and assume similar ratios for the rest.
+Prices: AWS Premium, US West (Oregon), from Databricks' pricing data on 2026-12-05. Serverless jobs cost $0.35/DBU. Serverless notebooks cost $0.75/DBU. Serverless bills with a one-minute minimum and does not bill VM startup. Corpus volume: 645,401 passages and 62.6M characters, 25.7M of them English. Embedding inputs are about 35M tokens. That figure use the legacy run's measured tokens per character for six languages and assume similar ratios for the rest.
 
 | Work | Basis | Estimate |
 | --- | --- | --- |
-| Embed the corpus with Qwen3-Embedding-8B | ~105M tokens at OpenRouter's $0.01/M, through an AI Gateway external-model endpoint, which Databricks does not bill | About $1, plus cents of gateway usage logging |
+| Embed the corpus with Qwen3-Embedding-8B | ~35M tokens at OpenRouter's $0.01/M, through an AI Gateway external-model endpoint, which Databricks does not bill | About $0.35, plus cents of gateway usage logging |
 | Translate non-English text | Claude in Claude Code on the researcher's subscription. Upper bound if every non-English edition is translated: ~31M input and ~12M output tokens | No per-token charge; limited by subscription usage |
 | Stanza parses | ~13M English and translated words at an assumed 100–400 words/s per core, 9–37 core-hours | Roughly $1–7 |
 | Neighbors | ~1.5 × 10^15 FLOPs, about 14 core-hours | Roughly $1–3 |
@@ -52,9 +52,9 @@ One catalog, `sutra`, with managed storage in the project bucket. A research pro
 | Schema | Contents | Written by |
 | --- | --- | --- |
 | `bronze` | Volume `sources`: upstream files named by SHA-256. `artifacts`: the snapshot SHA-256 of each URL, which unpinned editions parse | `corpus` |
-| `silver` | `editions` (with rights and artifact SHA), `units`, `locators`, `windows`, `window_members` | `corpus` |
+| `silver` | `editions` (with rights and artifact SHA), `units`, `locators` | `corpus` |
 | `enrichment` | `embeddings` (model, input_sha, vector), `translations` (translator, input_sha, text, batch), `parses` (parser version, input_sha, mentions, chains, events). Volume `translation_inbox`: translation batch files awaiting load | `corpus`, inserting only missing keys; the researcher's sessions upload to the inbox |
-| `gold` | `neighbors` (top k across traditions per unit and window per model; k is the reader's candidate depth, chosen in M5), `witness_alignments`, released discovery views | `corpus`, releases |
+| `gold` | `neighbors` (top k across traditions per unit per model; k is the reader's candidate depth, chosen in M5), `witness_alignments`, released discovery views | `corpus`, releases |
 | `research` | `slices`, method outputs keyed by `mlflow_run_id`, `releases` | `experiment`; `releases` by the researcher |
 | `evaluation` | `judgments` | Researcher; read by `evaluate` |
 
@@ -67,7 +67,7 @@ The source registry in code owns edition identity, reference numbering and right
 The Lakeflow Job `corpus` runs on demand. Parameters choose the editions; empty selects every edition.
 
 1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash. 336 of the 503 editions have no pinned checksum; their URL's first download is recorded in `bronze.artifacts` and stays the snapshot until a run sets `refresh`.
-2. `parse`: run each source module over its artifact and replace that edition's rows in `silver` (`replaceWhere` by edition). Inventory checks fail the task on a violation: counts, contiguous positions, windows within one section, alignment endpoints. Rebuild `witness_alignments` for affected witness groups.
+2. `parse`: run each source module over its artifact and replace that edition's rows in `silver` (`replaceWhere` by edition). Inventory checks fail the task on a violation: counts, unique native references, alignment endpoints. Rebuild `witness_alignments` for affected witness groups.
 3. `embed`: compute the tokens and cost of the input hashes that have no embedding, and stop if that exceeds `max_usd`. Then `MERGE` them with `ai_query`. Each input is paid for once.
 4. `load_translations`: validate the batch files in `translation_inbox` and `MERGE` them into `enrichment.translations`. Each row must match a current unit's input hash and must not already have a translation from that translator. Loaded files move to `translation_inbox/loaded/`.
 5. `linguistics`: Stanza parses for English and translated text whose hash has no parse at the current parser version, ported to aligned originals.
@@ -160,7 +160,7 @@ GitHub Actions runs unit tests, `databricks bundle validate` and the frontend bu
 | Path | Responsibility |
 | --- | --- |
 | `src/sutra/sources/`, `src/sutra/parsers/` | Source registry and parsers: artifact bytes to rows |
-| `src/sutra/spans.py`, `src/sutra/methods/`, `src/sutra/discovery/`, `src/sutra/experiments/` | Windows, comparison and discovery methods as pure functions; experiment modules |
+| `src/sutra/methods/`, `src/sutra/discovery/`, `src/sutra/experiments/` | Comparison and discovery methods as pure functions; experiment modules |
 | `src/sutra/editions.py`, `src/sutra/lake.py` | One edition's artifact to silver rows; table definitions and replace-by-key writes |
 | `src/sutra/jobs/` | Job tasks as wheel console scripts (`sutra-acquire`, `sutra-parse`, …) run by `python_wheel_task` |
 | `src/sutra/translation.md`, `tools/translations.py` | Translation instructions; the session helper that lists untranslated passages and uploads a batch |

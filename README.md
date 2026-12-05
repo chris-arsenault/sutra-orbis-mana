@@ -103,7 +103,7 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalog `sutra`, volumes, grants) and deploys the bundle in `databricks.yml`. Deployment never starts a run.
 
-The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units`, `locators`, `windows` and `window_members`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
+The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units` and `locators`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
 
 ```bash
 with-cred -- databricks jobs run-now --json '{"job_id": JOB_ID, "job_parameters": {"editions": "dao"}}'
