@@ -39,6 +39,10 @@ variable "databricks_client_id" {
   type = string
 }
 
+variable "backend_archive" {
+  type = string
+}
+
 locals {
   account_id   = "559098897826"
   bucket       = "ahara-sutra-orbis-mana-${local.account_id}"
@@ -169,10 +173,72 @@ resource "databricks_mlflow_experiment" "research" {
   name = "/Shared/Sutra Orbis Mana"
 }
 
+resource "databricks_workspace_file" "backend" {
+  path   = "/Shared/sutra-orbis-mana/backend.zip"
+  source = var.backend_archive
+}
+
+resource "databricks_notebook" "experiment" {
+  path   = "/Shared/sutra-orbis-mana/experiment"
+  source = "${path.module}/../databricks/experiment.py"
+}
+
+resource "databricks_job" "experiment" {
+  name                = "Sutra Orbis Mana experiments"
+  max_concurrent_runs = 1
+
+  queue {
+    enabled = true
+  }
+
+  dynamic "parameter" {
+    for_each = {
+      module     = "segment"
+      slice      = "development"
+      snapshot   = "development-v1"
+      parameters = "{}"
+      force      = "false"
+      holdout    = "false"
+    }
+    content {
+      name    = parameter.key
+      default = parameter.value
+    }
+  }
+
+  environment {
+    environment_key = "research"
+    spec {
+      environment_version = "4"
+      dependencies = concat(
+        ["--extra-index-url https://download.pytorch.org/whl/cpu", "torch==2.15.0+cpu"],
+        [for line in split("\n", file("${path.module}/../../requirements.txt")) : line
+        if trimspace(line) != "" && !startswith(line, "#") && !startswith(line, "torch==")],
+        compact(split("\n", file("${path.module}/../../requirements-databricks.txt"))),
+      )
+    }
+  }
+
+  task {
+    task_key        = "experiment"
+    environment_key = "research"
+    notebook_task {
+      notebook_path = databricks_notebook.experiment.path
+      base_parameters = {
+        backend_archive = "/Workspace${databricks_workspace_file.backend.path}"
+        delta_uri       = trimsuffix(databricks_external_location.lakehouse.url, "/")
+        schema          = databricks_schema.research.id
+        experiment_id   = databricks_mlflow_experiment.research.id
+      }
+    }
+  }
+}
+
 output "experiment" {
   value = {
     experiment_id = databricks_mlflow_experiment.research.id
     schema        = databricks_schema.research.id
     delta_uri     = "${trimsuffix(databricks_external_location.lakehouse.url, "/")}/experiment-runs"
+    job_id        = databricks_job.experiment.id
   }
 }

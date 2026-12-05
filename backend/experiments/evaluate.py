@@ -11,7 +11,8 @@ from ..discovery import metrics
 
 EXPERIMENT = "EVAL-01"
 ROLE = "evaluation"
-PARAMS = {"run": None, "positive": ["parallel"], "gains": {"parallel": 2, "partial": 1}, "k": [5, 10, 20]}
+PARAMS = {"run": None, "positive": ["parallel"], "gains": {"parallel": 2, "partial": 1}, "k": [5, 10, 20],
+          "judgments": []}
 
 
 def results(ctx, run):
@@ -32,6 +33,8 @@ def results(ctx, run):
 def run(ctx):
     if ctx.params["run"] is None:
         raise ValueError('Name the discovery run with --set run=N or --set run=\"DATABRICKS_RUN_KEY\"')
+    for judgment in ctx.params["judgments"]:
+        ctx.judge(**judgment)
     verdicts = {}
     for j in ctx.judgments():
         verdicts[j["subject"]] = j["verdict"]

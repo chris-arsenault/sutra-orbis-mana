@@ -28,6 +28,8 @@ SLICES = {
               "The editions embedded in the active space; exercises the harness, not a research sample."),
         Slice("lakehouse-dev", "smoke", ("analects-legge", "dao", "dead"),
               "Public-domain editions with existing vectors for verifying the lakehouse input path."),
+        Slice("development", "dev", ("analects-legge", "dao", "dead"),
+              "Public-domain English editions with cached vectors, participants and events."),
     )
 }
 

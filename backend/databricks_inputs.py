@@ -48,7 +48,7 @@ def projections(editions):
 TYPES = {"TEXT": pa.string(), "INTEGER": pa.int64(), "BLOB": pa.binary(), "REAL": pa.float64()}
 
 
-def export_slice(source, base_uri, slice_name):
+def export_slice(source, base_uri, slice_name, options=None, mode="error"):
     entries = projections(SLICES[slice_name].editions)
     full_uri = Path(source).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(full_uri, uri=True)) as db, closing(connect(":memory:")) as schema_db:
@@ -62,15 +62,17 @@ def export_slice(source, base_uri, slice_name):
             if name == "mentions":
                 for row in rows:
                     row.setdefault("layer", "native")
-            write_deltalake(f"{base_uri.rstrip('/')}/{name}", pa.Table.from_pylist(rows, schema=schema))
+            write_deltalake(f"{base_uri.rstrip('/')}/{name}", pa.Table.from_pylist(rows, schema=schema),
+                            storage_options=options, mode=mode)
 
 
-def load_slice(db, base_uri, slice_name):
+def load_slice(db, base_uri, slice_name, options=None):
     editions = SLICES[slice_name].editions
     with db:
         for name in projections(editions):
             try:
-                table = DeltaTable(f"{base_uri.rstrip('/')}/{name}", version=0).to_pyarrow_table(engine="datafusion")
+                table = DeltaTable(f"{base_uri.rstrip('/')}/{name}", version=0,
+                                   storage_options=options).to_pyarrow_table(engine="datafusion")
             except TableNotFoundError:
                 if name == "judgments":  # The original input fixture predates evaluation inputs.
                     continue
@@ -84,10 +86,7 @@ def load_slice(db, base_uri, slice_name):
                            (tuple(row[column] for column in names) for row in table.to_pylist()))
 
 
-def verify_slice(db, base_uri, slice_name):
-    from databricks.sdk import WorkspaceClient
-
-    from .databricks_runs import register_delta
+def check_inputs(db, slice_name):
     from .embedding import active, edition_inputs, space_key
 
     if db.execute("PRAGMA foreign_key_check").fetchone():
@@ -103,6 +102,14 @@ def verify_slice(db, base_uri, slice_name):
         if not inputs or missing:
             raise ValueError(f"{edition}: {len(inputs)} embedding inputs, {len(missing)} uncached")
         print(f"{edition}: {len(inputs)} cached embedding inputs")
+
+
+def verify_slice(db, base_uri, slice_name):
+    from databricks.sdk import WorkspaceClient
+
+    from .databricks_runs import register_delta
+
+    check_inputs(db, slice_name)
     schema = os.environ["SUTRA_EXPERIMENT_TABLE"].rsplit(".", 1)[0]
     client = WorkspaceClient()
     for name in ("units", "vectors"):

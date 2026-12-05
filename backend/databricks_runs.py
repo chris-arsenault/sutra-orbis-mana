@@ -10,7 +10,7 @@ from datetime import datetime
 import pyarrow as pa
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound, ResourceAlreadyExists
-from databricks.sdk.service.catalog import ColumnInfo, ColumnTypeName, DataSourceFormat, TableType
+from databricks.sdk.service.catalog import ColumnInfo, ColumnTypeName, DataSourceFormat, PathOperation, TableType
 from databricks.sdk.service.ml import Metric, Param, RunTag, UpdateRunStatus
 from deltalake import DeltaTable, write_deltalake
 from deltalake.exceptions import TableNotFoundError
@@ -45,6 +45,13 @@ def milliseconds(value):
     return int(datetime.fromisoformat(value).timestamp() * 1000)
 
 
+def storage_options(client, uri, operation):
+    credentials = client.temporary_path_credentials.generate_temporary_path_credentials(uri, operation).aws_temp_credentials
+    return {"AWS_ACCESS_KEY_ID": credentials.access_key_id,
+            "AWS_SECRET_ACCESS_KEY": credentials.secret_access_key,
+            "AWS_SESSION_TOKEN": credentials.session_token, "AWS_REGION": "us-west-2"}
+
+
 def metric_values(metrics, prefix=()):
     for key, value in metrics.items():
         # Keep nesting and punctuation distinguishable within MLflow's key alphabet.
@@ -58,12 +65,12 @@ def metric_values(metrics, prefix=()):
             yield name, float(value)
 
 
-def register_delta(client, table, uri):
+def register_delta(client, table, uri, options=None):
     try:
         existing = client.tables.get(table)
     except NotFound:
         catalog, schema, name = table.split(".")
-        fields = json.loads(DeltaTable(uri).schema().to_json())["fields"]
+        fields = json.loads(DeltaTable(uri, storage_options=options).schema().to_json())["fields"]
         types = {"long": (ColumnTypeName.LONG, "bigint"), "string": (ColumnTypeName.STRING, "string"),
                  "double": (ColumnTypeName.DOUBLE, "double"), "binary": (ColumnTypeName.BINARY, "binary")}
         columns = [ColumnInfo(name=field["name"], position=position, nullable=field["nullable"],
@@ -80,15 +87,16 @@ def register_delta(client, table, uri):
 
 
 class ExperimentStore:
-    def __init__(self, client, experiment, uri, table):
+    def __init__(self, client, experiment, uri, table, options=None):
         self.client = client
         self.experiment = experiment
         self.uri = uri
         self.table = table
+        self.options = options
 
     def rows(self, filters):
         try:
-            table = DeltaTable(self.uri)
+            table = DeltaTable(self.uri, storage_options=self.options)
         except TableNotFoundError:
             return []
         return table.to_pyarrow_table(filters=filters, engine="datafusion").to_pylist()
@@ -142,12 +150,12 @@ class ExperimentStore:
                 "results": json_value(outputs(db, run_id) if recorded is None else recorded),
             }
             write_deltalake(self.uri, pa.Table.from_pylist([row], schema=SCHEMA), mode="overwrite",
-                            predicate=f"run_key = '{key}'")
+                            predicate=f"run_key = '{key}'", storage_options=self.options)
         self.sync(row)
         return key
 
     def sync(self, row):
-        register_delta(self.client, self.table, self.uri)
+        register_delta(self.client, self.table, self.uri, self.options)
         self.track(row, row["run_key"])
 
     def track(self, run, key):

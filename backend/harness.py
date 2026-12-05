@@ -224,7 +224,8 @@ def slice_inputs(db, slice_):
     return inputs
 
 
-def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False, holdout=False, log=print):
+def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False, holdout=False, log=print,
+            *, tracking=None, snapshot=None):
     """Return (local run ID or Databricks run key, reused)."""
     module = load(name)
     if slice_name not in SLICES:
@@ -247,7 +248,8 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
         generator(spec)  # an unknown name fails before the run starts
     role = getattr(module, "ROLE", "discovery")
     inputs = {"code": module_digest(module), "slice": slice_inputs(db, slice_), "spaces": sorted(spaces)}
-    if snapshot := os.environ.get("SUTRA_EXPERIMENT_INPUT_SNAPSHOT"):
+    snapshot = snapshot or os.environ.get("SUTRA_EXPERIMENT_INPUT_SNAPSHOT")
+    if snapshot:
         inputs["lakehouse_snapshot"] = snapshot
     if generators:
         inputs["generators"] = sorted(generator_key(generator(s)) for s in generators)
@@ -255,8 +257,7 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
         inputs["judgments"] = fingerprint(judgments(db))
     scope = f"{module.EXPERIMENT}/{name}/{slice_name}"
     print_ = fingerprint("experiment", scope, params, inputs)
-    tracking = None
-    if any(os.environ.get(name) for name in (
+    if tracking is None and any(os.environ.get(name) for name in (
         "SUTRA_MLFLOW_EXPERIMENT_ID", "SUTRA_EXPERIMENT_DELTA_URI", "SUTRA_EXPERIMENT_TABLE",
     )):
         from .databricks_runs import from_environment
