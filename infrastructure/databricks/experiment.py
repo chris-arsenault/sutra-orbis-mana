@@ -39,34 +39,38 @@ def run_job(work):
     uri = f"{inputs}/{revision}"
     database = work / "corpus.sqlite3"
 
+    def reader(location):
+        return storage_options(client, location, PathOperation.PATH_READ)
+
+    def writer(location):
+        return storage_options(client, location, PathOperation.PATH_READ_WRITE)
+
     if module == "prepare":
         if (slice_name, revision) != ("development", "development-v1"):
             raise ValueError("Preparation in this job builds the default development snapshot")
-        options = storage_options(client, uri, PathOperation.PATH_READ_WRITE)
         try:
             with closing(connect(":memory:")) as db:
-                load_slice(db, uri, slice_name, options)
+                load_slice(db, uri, slice_name, reader)
                 counts = input_counts(db, slice_name, check_inputs)
         except TableNotFoundError:
             seed = f"{inputs}/lakehouse-dev-v1"
             with closing(connect(database)) as db:
-                load_slice(db, seed, slice_name, storage_options(client, seed, PathOperation.PATH_READ))
+                load_slice(db, seed, slice_name, reader)
                 build = Build(db, SLICES[slice_name].editions, stages=("entities",))
                 for edition in SLICES[slice_name].editions:
                     build.entities(edition)
                 counts = input_counts(db, slice_name, check_inputs)
-            export_slice(database, uri, slice_name, options, mode="ignore")
+            export_slice(database, uri, slice_name, writer, mode="ignore")
             with closing(connect(":memory:")) as db:
-                load_slice(db, uri, slice_name, options)
+                load_slice(db, uri, slice_name, reader)
                 counts = input_counts(db, slice_name, check_inputs)
         for name in ("units", "vectors", "chains", "mentions", "events"):
             location = f"{uri}/{name}"
-            options = storage_options(client, location, PathOperation.PATH_READ)
-            register_delta(client, f"{schema}.development_{name}", location, options)
+            register_delta(client, f"{schema}.development_{name}", location, reader(location))
         return {"snapshot": revision, **counts, "verified_run": verify_tracking(client, root, schema)}
 
     with closing(connect(database)) as db:
-        load_slice(db, uri, slice_name, storage_options(client, uri, PathOperation.PATH_READ))
+        load_slice(db, uri, slice_name, reader)
         if module == "verify":
             return {"snapshot": revision, **input_counts(db, slice_name, check_inputs)}
         if not re.fullmatch(r"[a-z][a-z0-9_]*", module):
@@ -109,6 +113,10 @@ def verify_tracking(client, root, schema):
     with patch.dict(harness.SLICES, {"synthetic": SYNTHETIC}), closing(connect(":memory:")) as db:
         fixture(db)
         key, _ = harness.execute(db, "databricks_fixture", "synthetic", {"k": 2}, tracking=tracking)
+        evaluation, _ = harness.execute(db, "evaluate", "synthetic", {
+            "run": key, "k": [5], "judgments": [{"subject": "a/0~b/0", "verdict": "parallel", "rationale": "fixture",
+                                                   "evidence": ["a/0", "b/0"], "source": "test"}],
+        }, tracking=tracking)
     if tracking.ranked_results(key) != [("a/0~b/0", 0.7)]:
         raise ValueError("The synthetic discovery run could not be read back from Delta")
     tracked = next(client.experiments.search_runs(experiment_ids=[tracking.experiment],
@@ -116,6 +124,9 @@ def verify_tracking(client, root, schema):
     if tracked.info.status.value != "FINISHED" or not any(m.key == "a_x7e_b/precision_x40_5" and m.value == 0.5
                                                           for m in tracked.data.metrics):
         raise ValueError("The synthetic discovery metrics could not be read back from MLflow")
+    summary = json.loads(tracking.get(evaluation)["stats"])["metrics"]
+    if summary["precision_judged@5"] != 1.0:
+        raise ValueError("The synthetic evaluation could not read the discovery result and its judgment")
     return key
 
 

@@ -62,8 +62,9 @@ def export_slice(source, base_uri, slice_name, options=None, mode="error"):
             if name == "mentions":
                 for row in rows:
                     row.setdefault("layer", "native")
-            write_deltalake(f"{base_uri.rstrip('/')}/{name}", pa.Table.from_pylist(rows, schema=schema),
-                            storage_options=options, mode=mode)
+            location = f"{base_uri.rstrip('/')}/{name}"
+            write_deltalake(location, pa.Table.from_pylist(rows, schema=schema),
+                            storage_options=options(location) if callable(options) else options, mode=mode)
 
 
 def load_slice(db, base_uri, slice_name, options=None):
@@ -71,8 +72,9 @@ def load_slice(db, base_uri, slice_name, options=None):
     with db:
         for name in projections(editions):
             try:
-                table = DeltaTable(f"{base_uri.rstrip('/')}/{name}", version=0,
-                                   storage_options=options).to_pyarrow_table(engine="datafusion")
+                location = f"{base_uri.rstrip('/')}/{name}"
+                table = DeltaTable(location, version=0, storage_options=options(location) if callable(options)
+                                   else options).to_pyarrow_table(engine="datafusion")
             except TableNotFoundError:
                 if name == "judgments":  # The original input fixture predates evaluation inputs.
                     continue
