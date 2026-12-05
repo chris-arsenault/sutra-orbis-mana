@@ -101,7 +101,7 @@ function LineageRuns({ id }: { id: string }) {
         <details>
           <summary>Build lineage · {lineage.runs.length} runs</summary>
           <p>
-            Defined in <code>backend/sources/{lineage.edition.source}.py</code>
+            Defined in <code>src/sutra/sources/{lineage.edition.source}.py</code>
           </p>
           <ul className="lineage">
             {lineage.runs.map((r) => (
