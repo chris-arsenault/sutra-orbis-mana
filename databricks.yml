@@ -32,6 +32,9 @@ permissions:
   # The operator identity starts runs from the researcher's terminal.
   - service_principal_name: 85c53a8b-e135-4885-a50f-c7da2b5bdbaa
     level: CAN_RUN
+  # The jobs identity reads the deployed wheel in the bundle folder.
+  - service_principal_name: a529d872-d589-47d5-828f-0f5f69e3e630
+    level: CAN_VIEW
 
 targets:
   dev:
