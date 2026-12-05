@@ -17,9 +17,7 @@ artifacts:
 variables:
   catalog:
     description: Unity Catalog catalog the jobs read and write
-  editions:
-    description: Default edition IDs, comma-separated; empty selects every edition
-    default: ""
+    default: sutra
 
 workspace:
   host: https://dbc-26ad6f82-50f2.cloud.databricks.com
@@ -32,25 +30,12 @@ permissions:
   # The operator identity starts runs from the researcher's terminal.
   - service_principal_name: 85c53a8b-e135-4885-a50f-c7da2b5bdbaa
     level: CAN_RUN
-  # The jobs identity reads the deployed wheel in the bundle folder.
+  # The jobs identity reads the deployed wheel.
   - service_principal_name: a529d872-d589-47d5-828f-0f5f69e3e630
     level: CAN_VIEW
 
+# One environment. Files deploy to the deployer's own workspace folder.
 targets:
-  dev:
+  research:
     default: true
-    presets:
-      name_prefix: "[dev] "
-    workspace:
-      root_path: /Workspace/Shared/.bundle/${bundle.name}/dev
-    variables:
-      catalog: sutra_dev
-      # The lakehouse-dev slice.
-      editions: analects-legge,dao,dead
-
-  prod:
     mode: production
-    workspace:
-      root_path: /Workspace/Shared/.bundle/${bundle.name}/prod
-    variables:
-      catalog: sutra

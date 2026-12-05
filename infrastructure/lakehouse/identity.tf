@@ -26,26 +26,16 @@ locals {
   }
 
   schema_grants = merge([
-    for principal, schemas in local.schema_access : merge([
-      for env in keys(local.catalogs) : {
-        for schema, privileges in schemas :
-        "${principal}.${env}.${schema}" => { principal = principal, securable = "${env}.${schema}", privileges = privileges }
-      }
-    ]...)
+    for principal, schemas in local.schema_access : {
+      for schema, privileges in schemas :
+      "${principal}.${schema}" => { principal = principal, securable = schema, privileges = privileges }
+    }
   ]...)
 
   volume_grants = merge([
-    for principal, volumes in local.volume_access : merge([
-      for env in keys(local.catalogs) : {
-        for volume, privileges in volumes :
-        "${principal}.${env}.${volume}" => { principal = principal, securable = "${env}.${volume}", privileges = privileges }
-      }
-    ]...)
-  ]...)
-
-  catalog_grants = merge([
-    for principal in keys(local.principals) : {
-      for env in keys(local.catalogs) : "${principal}.${env}" => { principal = principal, env = env }
+    for principal, volumes in local.volume_access : {
+      for volume, privileges in volumes :
+      "${principal}.${volume}" => { principal = principal, securable = volume, privileges = privileges }
     }
   ]...)
 }
@@ -56,22 +46,22 @@ data "databricks_service_principal" "runtime" {
 }
 
 resource "databricks_grant" "catalog" {
-  for_each   = local.catalog_grants
-  catalog    = databricks_catalog.env[each.value.env].name
-  principal  = data.databricks_service_principal.runtime[each.value.principal].application_id
+  for_each   = local.principals
+  catalog    = databricks_catalog.sutra.name
+  principal  = data.databricks_service_principal.runtime[each.key].application_id
   privileges = ["USE_CATALOG"]
 }
 
 resource "databricks_grant" "schema" {
   for_each   = local.schema_grants
-  schema     = databricks_schema.env[each.value.securable].id
+  schema     = databricks_schema.this[each.value.securable].id
   principal  = data.databricks_service_principal.runtime[each.value.principal].application_id
   privileges = each.value.privileges
 }
 
 resource "databricks_grant" "volume" {
   for_each   = local.volume_grants
-  volume     = databricks_volume.env[each.value.securable].id
+  volume     = databricks_volume.this[each.value.securable].id
   principal  = data.databricks_service_principal.runtime[each.value.principal].application_id
   privileges = each.value.privileges
 }
@@ -95,7 +85,7 @@ resource "databricks_secret_acl" "jobs" {
 
 output "lakehouse" {
   value = {
-    catalogs   = { for env, catalog in databricks_catalog.env : env => catalog.name }
+    catalog    = databricks_catalog.sutra.name
     principals = { for key, principal in data.databricks_service_principal.runtime : key => principal.application_id }
   }
 }

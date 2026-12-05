@@ -2,7 +2,13 @@
 
 ## Constraints
 
-Keep the research reader and legacy corpus database local. The Databricks experiment workflow reads the authorized development slice from private project Delta storage and publishes results to Unity Catalog and managed MLflow. Embedding requests go to the local embedder or through OpenRouter, restricted to zero-data-retention hosts. Paid embedding runs only with an explicit `--spend-limit` and is recorded in the `spend` table; do not raise `DAILY_LIMIT` or bypass the budget. Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
+The application runs on Databricks as designed in [docs/design/databricks-application.md](docs/design/databricks-application.md). Corpus builds and research are batch serverless jobs that the researcher starts; they write managed Delta tables in the one catalog, `sutra`, and track runs in MLflow. Reading uses no Databricks compute and nothing that bills while idle: an Ahara static site and Lambda read the tables through Unity Catalog credential vending. There is one environment.
+
+Do not start a billable job run, embedding or model call without the user's go-ahead for that run. Embeddings use Qwen3-Embedding-8B through OpenRouter, restricted to zero-data-retention hosts; paid embedding runs only under an explicit spend limit, and the local `DAILY_LIMIT` is not raised or bypassed. Claude translates in Claude Code sessions on the user's subscription; there is no paid translation API.
+
+The local SQLite pipeline, experiment harness and server are being replaced. Delete each piece in the change whose Databricks replacement keeps its protections (validation before compute, fingerprint reuse, slice limits, the output contract, durable per-run outputs with failures recorded, the spend limit, evaluation isolation), and not before. Delete superseded documents rather than keeping them.
+
+Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
 
 ## Project
 
@@ -21,7 +27,7 @@ The application finds and presents computed comparisons between historical relig
 | `src/sutra/generation.py`, `translation.py` | Machine translation by text-generation models through OpenRouter under the paid-spend guard; cached answers |
 | `src/sutra/discovery/` | Label-free discovery methods: boundary evidence and choice, participant continuity and threads, hierarchical composition, resumption, porting to aligned originals, anchor chaining and local alignment, calibration, comparison views, ranking, metrics; events from dependency parses, narrative chains, structure-mapping alignment of event sequences and their structural contrast; recipe defaults for the discovery stages |
 | `src/sutra/recording.py`, `compositions.py` | Run-scoped compositions, containment, alignments and candidates under the data contract; the served (materialized) ones for the API |
-| `src/sutra/harness.py`, `slices.py`, `experiments/` | Research experiments on named slices: run lineage and reuse, one module per registry experiment, isolated evaluation judgments ([design](docs/design/narrative-discovery.md)) |
+| `src/sutra/harness.py`, `slices.py`, `experiments/` | Research experiments on named slices: run lineage and reuse, one module per registry experiment, isolated evaluation judgments; questions in the [experiment registry](docs/design/narrative-experiments.dataset.json) |
 | `src/sutra/evaluation.py` | Embedding-space controls: same-reference recovery across translations and languages; corpus cost projection |
 
 The source edition owns reference numbering. Align editions only where their reference systems correspond. Structural, alignment and computed edges have distinct types. For commands, read the local setup and evaluation sections in [README.md](README.md).

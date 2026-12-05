@@ -101,9 +101,9 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 ## Databricks application
 
-The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalogs `sutra` and `sutra_dev`, volumes, grants) and deploys the bundle in `databricks.yml` to the `dev` and `prod` targets. Deployment never starts a run.
+The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalog `sutra`, volumes, grants) and deploys the bundle in `databricks.yml`. Deployment never starts a run.
 
-The `corpus` job (`[dev] corpus` in `dev`) takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units`, `locators`, `windows` and `window_members`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
+The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units`, `locators`, `windows` and `window_members`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
 
 ```bash
 with-cred -- databricks jobs run-now --json '{"job_id": JOB_ID, "job_parameters": {"editions": "dao"}}'
@@ -122,6 +122,6 @@ Discovery methods live in `src/sutra/discovery/` as functions over ordered unit 
 - calibration against shuffled and unrelated nulls;
 - independent comparison views, rank fusion and evaluation measures.
 
-Participants and events are extracted from English text by Stanza on the CPU (`src/sutra/entities.py`). Other languages receive threads from an aligned translation, or from a machine translation when no English edition is aligned. The discovery stages run the methods with defaults in `src/sutra/discovery/recipe.py`. The application reads materialized runs through the inspector, graph and comparison view. Databricks experiments run the same functions with different parameters on named edition slices ([design](docs/design/narrative-discovery.md)). The [experiment registry](docs/design/narrative-experiments.dataset.json) lists the questions and the runs behind results.
+Participants and events are extracted from English text by Stanza on the CPU (`src/sutra/entities.py`). Other languages receive threads from an aligned translation, or from a machine translation when no English edition is aligned. The discovery stages run the methods with defaults in `src/sutra/discovery/recipe.py`. The application reads materialized runs through the inspector, graph and comparison view. The [experiment registry](docs/design/narrative-experiments.dataset.json) lists the research questions and the runs behind results.
 
 Run `make check` for library regression tests, frontend lint, TypeScript and a production frontend build. After `make build`, run `make verify` to reconcile the local editions and reference inventories against the acquired artifacts, the current source files, the semantic index, window contiguity, graph endpoints and the lineage records.

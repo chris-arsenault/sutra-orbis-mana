@@ -11,7 +11,7 @@ resources:
         project: sutra-orbis-mana
       parameters:
         - name: editions
-          default: ${var.editions}
+          default: ""
         - name: refresh
           default: "false"
       environments:

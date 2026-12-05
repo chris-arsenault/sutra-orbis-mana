@@ -47,7 +47,7 @@ Reads pay Lambda duration, S3 GET requests and cross-region transfer. The Ahara 
 
 ## Catalog
 
-One catalog per environment, `sutra` and `sutra_dev`, with managed storage in the project bucket. Tables are managed Delta tables with predictive optimization and liquid clustering on their lookup keys. Predictive optimization runs after writes, so it is a write-side cost. External data access is enabled on the metastore so the reader can use credential vending.
+One catalog, `sutra`, with managed storage in the project bucket. A research project has one environment; small runs use named slices, not a second catalog. Tables are managed Delta tables with predictive optimization and liquid clustering on their lookup keys. Predictive optimization runs after writes, so it is a write-side cost. External data access is enabled on the metastore so the reader can use credential vending.
 
 | Schema | Contents | Written by |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ The source registry in code owns edition identity, reference numbering and right
 
 ### Corpus build
 
-The Lakeflow Job `corpus` runs on demand. Parameters choose the editions and models. The `dev` target uses a short edition list.
+The Lakeflow Job `corpus` runs on demand. Parameters choose the editions; empty selects every edition.
 
 1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash. 336 of the 503 editions have no pinned checksum; their URL's first download is recorded in `bronze.artifacts` and stays the snapshot until a run sets `refresh`.
 2. `parse`: run each source module over its artifact and replace that edition's rows in `silver` (`replaceWhere` by edition). Inventory checks fail the task on a violation: counts, contiguous positions, windows within one section, alignment endpoints. Rebuild `witness_alignments` for affected witness groups.
@@ -100,6 +100,18 @@ The `evaluate` job scores a discovery run against `evaluation.judgments` and log
 `research.releases` names the run served for each discovery product. The `gold` discovery views select that run's rows.
 
 The MLflow UI in the workspace is the research view of runs and metrics.
+
+The `experiment` and `evaluate` jobs replace the local experiment harness and keep every protection it gives, so a long run never ends with nothing to show:
+
+- **Validation before compute**: an unknown module, slice or parameter, a holdout slice without `holdout`, or a slice edition whose inputs are not built fails before any work.
+- **Reuse**: the fingerprint covers the module's code and the library modules it reaches, the parameters, the input table versions for the slice's editions and the embedding space; evaluation also covers the judgments. An identical finished run is returned instead of rerun unless `force` is set.
+- **Slice limits**: a module reads and records only the slice's editions.
+- **Output contract**: the recorder checks every output before it is written: compositions in source order with evidence for skipped text, strict acyclic containment, order-preserving alignments, ranked candidates with their scores, participant mentions and events that are exact character ranges of the unit text, counted narrative slots, and judgments with subject, verdict, rationale, evidence and source.
+- **Durable results**: outputs are written once, atomically, under the MLflow run ID, so runs coexist and compare. A failed run keeps its error, metrics so far and spend in MLflow and writes no partial outputs.
+- **Spend**: an experiment that embeds missing inputs needs a `max_usd` and stops before exceeding it; every call's tokens and cost are recorded.
+- **Evaluation isolation**: only `evaluate`, running as `sutra-evaluation`, reads or records judgments.
+
+The local harness, pipeline and server are deleted in the change whose Databricks replacement provides the same protections.
 
 ## Read side
 
@@ -139,9 +151,9 @@ Terraform in `infrastructure/terraform`, applied by the shared Ahara CI, owns th
 
 The Ahara hub (`ahara-infra`, `databricks-account`) owns account-level resources: the deployer and its GitHub federation, the jobs, evaluation, reader and operator service principals, the reader's federation policy, the operator's secret, and the deployer's right to run jobs as the jobs and evaluation principals. External data access is enabled on the metastore there. A serverless budget policy was refused to the hub deployer (`missing CreateBudgetPolicyPermission`); jobs carry a `project` tag instead. Data containers stay out of the bundle, so `bundle destroy` cannot drop data.
 
-A Declarative Automation Bundle at the repository root owns the three jobs, the MLflow experiment and the embedding endpoint with its AI Gateway configuration. It builds one Python wheel from the domain library, and the reader Lambda packages the same library. Targets are `dev` (development mode, `sutra_dev`, short edition list) and `prod`.
+A Declarative Automation Bundle at the repository root owns the three jobs, the MLflow experiment and the embedding endpoint with its AI Gateway configuration. It builds one Python wheel from the domain library, and the reader Lambda packages the same library. It has one target, deployed to the deployer's own workspace folder.
 
-GitHub Actions runs unit tests, `databricks bundle validate` and the frontend build on every push. On `main` it applies Terraform and runs `databricks bundle deploy -t prod`. Deployment creates definitions only. The researcher starts batch jobs.
+GitHub Actions runs unit tests, `databricks bundle validate` and the frontend build on every push. On `main` it applies Terraform and runs `databricks bundle deploy`. Deployment creates definitions only. The researcher starts batch jobs.
 
 ## Code layout
 
