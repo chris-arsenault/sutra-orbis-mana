@@ -140,26 +140,3 @@ resource "databricks_external_location" "lakehouse" {
 
   depends_on = [aws_iam_role_policy.unity_catalog, aws_s3_bucket_public_access_block.lakehouse]
 }
-
-# The first deployment's catalog, schema and MLflow experiment hold earlier smoke-test runs.
-# Terraform stops managing them without deleting their data.
-removed {
-  from = databricks_catalog.sutra
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = databricks_schema.research
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = databricks_mlflow_experiment.research
-  lifecycle {
-    destroy = false
-  }
-}
