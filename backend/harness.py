@@ -23,6 +23,7 @@ import importlib
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from itertools import groupby
 from pathlib import Path
 from types import ModuleType
@@ -164,6 +165,15 @@ class Context(Recorder):
 class EvaluationContext(Context):
     """An evaluation experiment also reads and records judgments."""
 
+    def __init__(self, *args, tracking=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._tracking = tracking
+
+    def databricks_results(self, key):
+        if self._tracking is None:
+            raise ContractError("Set Databricks experiment tracking to evaluate a lakehouse run key")
+        return self._tracking.ranked_results(key)
+
     def judgments(self):
         return judgments(self._db)
 
@@ -215,8 +225,7 @@ def slice_inputs(db, slice_):
 
 
 def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False, holdout=False, log=print):
-    """Run an experiment module on a slice, or return the identical finished run. Returns
-    (run id, reused)."""
+    """Return (local run ID or Databricks run key, reused)."""
     module = load(name)
     if slice_name not in SLICES:
         raise ContractError(f"Unknown slice {slice_name}; slices: {', '.join(sorted(SLICES))}")
@@ -258,17 +267,18 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
             """SELECT id FROM runs WHERE stage='experiment' AND fingerprint=? AND output IS NOT NULL
             ORDER BY id DESC LIMIT 1""", (print_,)).fetchone()
         if existing:
-            if tracking:
-                tracking.publish(db, existing[0])
-            return existing[0], True
+            return (tracking.publish(db, existing[0]) if tracking else existing[0]), True
+        if tracking and (key := tracking.reuse(print_)):
+            return key, True
     with db:
         run = db.execute(
             "INSERT INTO runs(stage,scope,fingerprint,params,inputs,started) VALUES('experiment',?,?,?,?,?)",
-            (scope, print_, json.dumps(params, ensure_ascii=False), json.dumps(inputs), now()),
+            (scope, print_, json.dumps(params, ensure_ascii=False), json.dumps(inputs),
+             datetime.now(timezone.utc).isoformat()),
         ).lastrowid
     budget = Budget(db, spend_limit)
-    ctx = (EvaluationContext if role == "evaluation" else Context)(db, run, slice_, params, spaces, budget, log,
-                                                                   generators)
+    context = (db, run, slice_, params, spaces, budget, log, generators)
+    ctx = EvaluationContext(*context, tracking=tracking) if role == "evaluation" else Context(*context)
     try:
         module.run(ctx)
         recorded = outputs(db, run)
@@ -278,7 +288,8 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
         }
         with db:
             db.execute("UPDATE runs SET output=?,stats=?,finished=? WHERE id=?",
-                       (fingerprint(recorded, ctx._metrics), json.dumps(stats, ensure_ascii=False), now(), run))
+                       (fingerprint(recorded, ctx._metrics), json.dumps(stats, ensure_ascii=False),
+                        datetime.now(timezone.utc).isoformat(), run))
     except BaseException as error:
         db.rollback()
         with db:
@@ -286,16 +297,14 @@ def execute(db, name, slice_name, overrides=None, spend_limit=None, force=False,
             discard(db, run)
             db.execute("UPDATE runs SET stats=?,finished=? WHERE id=?",
                        (json.dumps({"error": f"{type(error).__name__}: {error}", "spend": round(budget.spent, 6)}),
-                        now(), run))
+                        datetime.now(timezone.utc).isoformat(), run))
         if tracking and isinstance(error, Exception):
             try:
                 tracking.publish(db, run)
             except Exception as tracking_error:
                 log(f"Databricks tracking failed for run {run}: {tracking_error}")
         raise
-    if tracking:
-        tracking.publish(db, run, recorded)
-    return run, False
+    return (tracking.publish(db, run, recorded) if tracking else run), False
 
 
 def history(db, experiment=None):

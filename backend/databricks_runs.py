@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from datetime import datetime
 
 import pyarrow as pa
@@ -14,7 +15,7 @@ from databricks.sdk.service.ml import Metric, Param, RunTag, UpdateRunStatus
 from deltalake import DeltaTable, write_deltalake
 from deltalake.exceptions import TableNotFoundError
 
-from .recording import outputs
+from .recording import ContractError, OUTPUTS, composition_key, outputs
 
 
 SCHEMA = pa.schema([
@@ -42,6 +43,19 @@ def json_value(value):
 
 def milliseconds(value):
     return int(datetime.fromisoformat(value).timestamp() * 1000)
+
+
+def metric_values(metrics, prefix=()):
+    for key, value in metrics.items():
+        # Keep nesting and punctuation distinguishable within MLflow's key alphabet.
+        path = (*prefix, re.sub(r"[^A-Za-z0-9_. -]|_(?=x)", lambda m: f"_x{ord(m[0]):x}_", key))
+        if isinstance(value, dict):
+            yield from metric_values(value, path)
+        elif isinstance(value, (int, float)) and math.isfinite(value):
+            name = "/".join(path)
+            if len(name) > 250:
+                name = name[:185] + "_" + hashlib.sha256(name.encode()).hexdigest()
+            yield name, float(value)
 
 
 def register_delta(client, table, uri):
@@ -72,15 +86,55 @@ class ExperimentStore:
         self.uri = uri
         self.table = table
 
-    def publish(self, db, run_id, recorded=None):
-        run = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (run_id,)).fetchone()
-        key = hashlib.sha256(json_value([run["fingerprint"], run["started"], run_id]).encode()).hexdigest()
-        filters = [("run_key", "=", key)]
+    def rows(self, filters):
         try:
             table = DeltaTable(self.uri)
         except TableNotFoundError:
-            table = None
-        if table is None or not table.to_pyarrow_table(columns=["run_key"], filters=filters, engine="datafusion").num_rows:
+            return []
+        return table.to_pyarrow_table(filters=filters, engine="datafusion").to_pylist()
+
+    def get(self, key):
+        rows = self.rows([("run_key", "=", key)])
+        if not rows:
+            raise ContractError(f"No Databricks experiment run {key}")
+        return rows[0]
+
+    def reuse(self, fingerprint):
+        rows = self.rows([("fingerprint", "=", fingerprint), ("output_digest", "!=", None)])
+        if rows:
+            row = max(rows, key=lambda row: row["started"])
+            self.sync(row)
+            return row["run_key"]
+        return None
+
+    def ranked_results(self, key):
+        row = self.get(key)
+        if row["output_digest"] is None:
+            raise ContractError(f"Databricks experiment run {key} did not finish successfully")
+        recorded = json.loads(row["results"])
+
+        def rows(name):
+            columns = OUTPUTS[name].split(",")
+            return [dict(zip(columns, values)) for values in recorded[name]]
+
+        alignments = rows("alignments")
+        if alignments:
+            members = {}
+            for member in sorted(rows("composition_members"), key=lambda member: member["pos"]):
+                members.setdefault(member["composition"], []).append(member["unit"])
+            keys = {c["id"]: composition_key(c["edition_id"], members[c["id"]]) for c in rows("compositions")}
+            return [(f"{keys[a['left_composition']]}~{keys[a['right_composition']]}", a["normalized"])
+                    for a in sorted(alignments, key=lambda a: a["normalized"], reverse=True)]
+        candidates = sorted(rows("candidates"), key=lambda c: (c["rank"], c["query"], c["ranking"]))
+        return [(f"{c['query']}~{c['target']}", json.loads(c["scores"]).get("fused", -c["rank"])) for c in candidates]
+
+    def publish(self, db, run_id, recorded=None):
+        run = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (run_id,)).fetchone()
+        key = hashlib.sha256(json_value([run["fingerprint"], run["started"], run_id]).encode()).hexdigest()
+        existing = self.rows([("run_key", "=", key)])
+        if existing:
+            row = existing[0]
+        else:
             row = {
                 "run_key": key, "local_run": run_id, "scope": run["scope"], "fingerprint": run["fingerprint"],
                 "started": run["started"], "finished": run["finished"], "output_digest": run["output"],
@@ -89,8 +143,12 @@ class ExperimentStore:
             }
             write_deltalake(self.uri, pa.Table.from_pylist([row], schema=SCHEMA), mode="overwrite",
                             predicate=f"run_key = '{key}'")
+        self.sync(row)
+        return key
+
+    def sync(self, row):
         register_delta(self.client, self.table, self.uri)
-        self.track(run, key)
+        self.track(row, row["run_key"])
 
     def track(self, run, key):
         api = self.client.experiments
@@ -107,13 +165,15 @@ class ExperimentStore:
         ).run.info
         stats = json.loads(run["stats"])
         end = milliseconds(run["finished"])
-        metrics = {**stats.get("metrics", {}), "spend_usd": stats.get("spend", 0)}
+        values = {**stats.get("metrics", {}), "spend_usd": stats.get("spend", 0)}
+        metrics = [Metric(key=key, timestamp=end, value=value, step=0) for key, value in metric_values(values)]
         api.log_batch(
             run_id=info.run_id,
-            params=[Param(key, json_value(value)) for key, value in json.loads(run["params"]).items()],
-            metrics=[Metric(key=key, timestamp=end, value=float(value), step=0) for key, value in metrics.items()
-                     if isinstance(value, (int, float)) and math.isfinite(value)],
-            tags=[RunTag("sutra_error", stats["error"])] if "error" in stats else None,
+            params=[Param(key, value if len(value) <= 250 else value[:247] + "...")
+                    for key, value in ((key, json_value(value)) for key, value in json.loads(run["params"]).items())],
+            tags=[RunTag("sutra_error", stats["error"][:250])] if "error" in stats else None,
         )
-        status = UpdateRunStatus.FINISHED if run["output"] is not None else UpdateRunStatus.FAILED
+        for start in range(0, len(metrics), 1000):
+            api.log_batch(run_id=info.run_id, metrics=metrics[start:start + 1000])
+        status = UpdateRunStatus.FINISHED if run["output_digest"] is not None else UpdateRunStatus.FAILED
         api.update_run(run_id=info.run_id, end_time=end, status=status)

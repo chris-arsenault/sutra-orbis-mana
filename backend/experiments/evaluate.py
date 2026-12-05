@@ -16,6 +16,8 @@ PARAMS = {"run": None, "positive": ["parallel"], "gains": {"parallel": 2, "parti
 
 def results(ctx, run):
     """(subject, score) of the run's alignments, else candidates, best first."""
+    if isinstance(run, str):
+        return ctx.databricks_results(run)
     db = ctx._db
     rows = db.execute("""SELECT l.key||'~'||r.key, a.normalized FROM alignments a
         JOIN compositions l ON l.run=a.run AND l.id=a.left_composition
@@ -29,7 +31,7 @@ def results(ctx, run):
 
 def run(ctx):
     if ctx.params["run"] is None:
-        raise ValueError("Name the discovery run to evaluate with --set run=N")
+        raise ValueError('Name the discovery run with --set run=N or --set run=\"DATABRICKS_RUN_KEY\"')
     verdicts = {}
     for j in ctx.judgments():
         verdicts[j["subject"]] = j["verdict"]

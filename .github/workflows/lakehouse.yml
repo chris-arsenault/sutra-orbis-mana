@@ -6,17 +6,38 @@ on:
     paths:
       - .github/workflows/lakehouse.yml
       - infrastructure/terraform/**
+      - backend/__main__.py
       - backend/databricks_inputs.py
       - backend/databricks_runs.py
+      - backend/experiments/evaluate.py
       - backend/harness.py
+      - backend/slices.py
       - backend/test_databricks.py
       - requirements-databricks.txt
   workflow_dispatch:
     inputs:
       module:
-        description: Existing experiment module to run on lakehouse-dev
+        description: Experiment module (leave empty to verify the integration)
         required: false
         type: string
+      slice:
+        description: Named experiment slice
+        type: string
+      snapshot:
+        description: Snapshot name under the project experiment-inputs prefix
+        type: string
+      parameters:
+        description: Parameter overrides as a JSON object
+        type: string
+        default: '{}'
+      force:
+        description: Rerun an identical completed experiment
+        type: boolean
+        default: false
+      holdout:
+        description: Run a final evaluation on a holdout slice
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,10 +85,20 @@ jobs:
       - name: Verify or run an experiment
         env:
           EXPERIMENT_MODULE: ${{ inputs.module }}
+          EXPERIMENT_SLICE: ${{ inputs.slice }}
+          EXPERIMENT_SNAPSHOT: ${{ inputs.snapshot }}
+          EXPERIMENT_PARAMETERS: ${{ inputs.parameters }}
+          EXPERIMENT_FORCE: ${{ inputs.force }}
+          EXPERIMENT_HOLDOUT: ${{ inputs.holdout }}
         run: |
           set -euo pipefail
-          grep -Ev '^(torch|stanza|transformers|peft)==' requirements.txt |
-            python -m pip install -r /dev/stdin -r requirements-databricks.txt
+          if [[ "$EXPERIMENT_MODULE" == translation ]]; then
+            python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+            python -m pip install -r requirements.txt -r requirements-databricks.txt
+          else
+            grep -Ev '^(torch|stanza|transformers|peft)==' requirements.txt |
+              python -m pip install -r /dev/stdin -r requirements-databricks.txt
+          fi
           setup=$(terraform -chdir=infrastructure/terraform output -json experiment)
           export SUTRA_MLFLOW_EXPERIMENT_ID=$(jq -er '.experiment_id' <<< "$setup")
           export SUTRA_EXPERIMENT_DELTA_URI=$(jq -er '.delta_uri' <<< "$setup")
@@ -77,15 +108,30 @@ jobs:
             --duration-seconds 1800 --query WebIdentityToken --output text)
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
-          export SUTRA_EXPERIMENT_INPUT_SNAPSHOT="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-inputs/lakehouse-dev-v1"
+          inputs="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-inputs"
           if [[ -n "$EXPERIMENT_MODULE" ]]; then
-            python -m backend.databricks_inputs load lakehouse-dev "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT"
-            if ! python -m backend experiment run "$EXPERIMENT_MODULE" --slice lakehouse-dev > "$SUTRA_DATA/experiment.log" 2>&1; then
-              errors="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-errors"
-              aws s3 cp "$SUTRA_DATA/experiment.log" "$errors/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log" --only-show-errors
+            if [[ ! "$EXPERIMENT_MODULE" =~ ^[a-z][a-z0-9_]*$ || -z "$EXPERIMENT_SLICE" || ! "$EXPERIMENT_SNAPSHOT" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
+              echo 'Provide an experiment module, a named slice and a snapshot name.' >&2
               exit 1
             fi
+            export SUTRA_EXPERIMENT_INPUT_SNAPSHOT="$inputs/$EXPERIMENT_SNAPSHOT"
+            options=(--slice "$EXPERIMENT_SLICE")
+            if [[ "$EXPERIMENT_FORCE" == true ]]; then options+=(--force); fi
+            if [[ "$EXPERIMENT_HOLDOUT" == true ]]; then options+=(--holdout); fi
+            overrides=$(jq -er 'objects | [to_entries[] | "\(.key)=\(.value|tojson)"] | join("\n") + "\n"' <<< "$EXPERIMENT_PARAMETERS")
+            while IFS= read -r override; do
+              if [[ -n "$override" ]]; then options+=(--set "$override"); fi
+            done <<< "$overrides"
+            mkdir -p "$SUTRA_DATA"
+            log="$SUTRA_DATA/experiment.log"
+            if ! (python -m backend.databricks_inputs load "$EXPERIMENT_SLICE" "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT" &&
+                python -m backend experiment run "$EXPERIMENT_MODULE" "${options[@]}") > "$log" 2>&1; then
+              errors="${SUTRA_EXPERIMENT_DELTA_URI%/experiment-runs}/experiment-errors"
+              aws s3 cp "$log" "$errors/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log" --only-show-errors
+              exit 1
+            fi
+            grep -E '^run [0-9a-f]{64}( \(identical finished run reused\))?$' "$log"
           else
-            python -m unittest backend.test_databricks.DatabricksTests.test_workspace_delta_and_mlflow
-            python -m backend.databricks_inputs verify lakehouse-dev "$SUTRA_EXPERIMENT_INPUT_SNAPSHOT"
+            python -m unittest backend.test_databricks
+            python -m backend.databricks_inputs verify lakehouse-dev "$inputs/lakehouse-dev-v1"
           fi

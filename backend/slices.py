@@ -26,8 +26,8 @@ SLICES = {
     for s in (
         Slice("smoke", "smoke", ("analects-legge", "bundahishn", "dao", "dead"),
               "The editions embedded in the active space; exercises the harness, not a research sample."),
-        Slice("lakehouse-dev", "dev", ("analects-legge", "dao", "dead"),
-              "Public-domain editions with existing embedding inputs for development runs in the lakehouse."),
+        Slice("lakehouse-dev", "smoke", ("analects-legge", "dao", "dead"),
+              "Public-domain editions with existing vectors for verifying the lakehouse input path."),
     )
 }
 

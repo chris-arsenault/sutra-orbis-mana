@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pyarrow as pa
 from deltalake import DeltaTable, write_deltalake
+from deltalake.exceptions import TableNotFoundError
 
 from .corpus import DATA, connect
 from .slices import SLICES
@@ -38,6 +39,9 @@ def projections(editions):
         "mentions": (f"{by_edition} AND {entities}", editions),
         "events": (f"{by_edition} AND {entities}", editions),
         "edges": (aligned, editions * 2),
+        "judgments": ("run IS NULL AND json_array_length(evidence)>0 AND NOT EXISTS ("
+                      f"SELECT 1 FROM json_each(evidence) WHERE value NOT IN ({unit_ids} UNION {span_ids}))",
+                      editions * 2),
     }
 
 
@@ -62,9 +66,17 @@ def export_slice(source, base_uri, slice_name):
 
 
 def load_slice(db, base_uri, slice_name):
+    editions = SLICES[slice_name].editions
     with db:
-        for name in projections(SLICES[slice_name].editions):
-            table = DeltaTable(f"{base_uri.rstrip('/')}/{name}", version=0).to_pyarrow_table(engine="datafusion")
+        for name in projections(editions):
+            try:
+                table = DeltaTable(f"{base_uri.rstrip('/')}/{name}", version=0).to_pyarrow_table(engine="datafusion")
+            except TableNotFoundError:
+                if name == "judgments":  # The original input fixture predates evaluation inputs.
+                    continue
+                raise
+            if name == "editions" and set(table["id"].to_pylist()) != set(editions):
+                raise ValueError(f"Snapshot editions differ from the declared slice {slice_name}")
             names = [row[1] for row in db.execute(f"PRAGMA table_info({name})")]
             columns = ",".join(f'"{column}"' for column in names)
             values = ",".join("?" for _ in names)

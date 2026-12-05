@@ -50,7 +50,7 @@ def main():
     listing = experiment.add_parser("list", help="Experiment runs, newest first")
     listing.add_argument("--experiment", metavar="ID")
     shown = experiment.add_parser("show", help="One run's parameters, inputs and statistics")
-    shown.add_argument("run", type=int)
+    shown.add_argument("run", help="Local run ID or Databricks run key")
     experiment.add_parser("slices", help="Named slices and their roles")
     judgment = experiment.add_parser("judge", help="Record an evaluation-only judgment from source review")
     judgment.add_argument("subject")
@@ -150,7 +150,19 @@ def experiment_(parser, args, db):
             number = harness.record_judgment(db, args.subject, args.verdict, args.rationale, args.evidence, args.source)
         print(f"judgment {number}")
     elif args.action == "show":
-        row = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (args.run,)).fetchone()
+        if args.run.isdecimal() and len(args.run) < 64:
+            row = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (args.run,)).fetchone()
+        else:
+            from .databricks_runs import from_environment
+
+            tracking = from_environment()
+            if not tracking:
+                parser.error("Databricks experiment tracking is required to show a lakehouse run key")
+            try:
+                row = tracking.get(args.run)
+            except harness.ContractError as error:
+                parser.error(str(error))
+            row.pop("results")
         if not row:
             parser.error(f"no experiment run {args.run}")
         print(json.dumps({**dict(row), **{k: json.loads(row[k] or "null") for k in ("params", "inputs", "stats")}},
@@ -173,9 +185,10 @@ def experiment_(parser, args, db):
                                            args.holdout)
         except harness.ContractError as error:
             raise SystemExit(f"Refused: {error}") from None
-        stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (run_,)).fetchone()[0])
         print(f"run {run_}{' (identical finished run reused)' if reused else ''}")
-        print(json.dumps(stats, ensure_ascii=False, indent=1))
+        if isinstance(run_, int):
+            stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (run_,)).fetchone()[0])
+            print(json.dumps(stats, ensure_ascii=False, indent=1))
 
 
 def print_comparison(db, args):
