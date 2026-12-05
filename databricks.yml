@@ -31,7 +31,7 @@ run_as:
 permissions:
   # The operator identity starts runs from the researcher's terminal.
   - service_principal_name: 85c53a8b-e135-4885-a50f-c7da2b5bdbaa
-    level: CAN_MANAGE_RUN
+    level: CAN_RUN
 
 targets:
   dev:
