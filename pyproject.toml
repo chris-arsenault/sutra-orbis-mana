@@ -19,6 +19,8 @@ methods = ["scipy==1.18.1"]
 # English participant extraction (named entities and coreference) on the CPU. torch comes from the
 # CPU wheel index.
 linguistics = ["torch==2.15.0", "stanza==1.15.1", "transformers==5.26.0", "peft==0.22.0"]
+# Schema migrations of the managed tables (migrations/), run by the Lakehouse deploy.
+migrate = ["alembic==1.20.1", "databricks-sqlalchemy==2.0.10", "databricks-sdk==0.172.0"]
 # The local research database's lakehouse export, replaced by the experiment job.
 legacy = ["databricks-sdk==0.172.0", "deltalake==1.7.0", "pyarrow==26.0.1"]
 
@@ -26,6 +28,9 @@ legacy = ["databricks-sdk==0.172.0", "deltalake==1.7.0", "pyarrow==26.0.1"]
 [project.scripts]
 sutra-acquire = "sutra.jobs.acquire:main"
 sutra-parse = "sutra.jobs.parse:main"
+
+[tool.alembic]
+script_location = "%(here)s/migrations"
 
 [build-system]
 requires = ["hatchling"]

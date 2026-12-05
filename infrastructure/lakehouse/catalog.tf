@@ -1,7 +1,8 @@
 # The application's catalog, its schemas and its volumes.
 locals {
   catalog = "sutra"
-  schemas = ["bronze", "silver", "enrichment", "gold", "research", "evaluation"]
+  # `migrations` holds Alembic's version table (migrations/env.py).
+  schemas = ["bronze", "silver", "enrichment", "gold", "research", "evaluation", "migrations"]
   # Volume => schema. Source files, and translation batches awaiting load.
   volumes = { sources = "bronze", translation_inbox = "enrichment" }
 }

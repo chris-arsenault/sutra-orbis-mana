@@ -7,7 +7,8 @@ locals {
     operator   = "Sutra Orbis Mana operator"
   }
 
-  write    = ["USE_SCHEMA", "CREATE_TABLE", "SELECT", "MODIFY", "READ_VOLUME", "WRITE_VOLUME"]
+  # Tables are created and altered only by migrations (migrations/), so no runtime identity can create one.
+  write    = ["USE_SCHEMA", "SELECT", "MODIFY", "READ_VOLUME", "WRITE_VOLUME"]
   read     = ["USE_SCHEMA", "SELECT"]
   external = ["USE_SCHEMA", "SELECT", "EXTERNAL_USE_SCHEMA"]
 
@@ -51,6 +52,8 @@ resource "databricks_entitlements" "runtime" {
   for_each             = local.principals
   service_principal_id = data.databricks_service_principal.runtime[each.key].id
   workspace_access     = true
+  # The operator queries system.billing on the warehouse to measure what job runs cost.
+  databricks_sql_access = each.key == "operator"
 }
 
 resource "databricks_grant" "catalog" {

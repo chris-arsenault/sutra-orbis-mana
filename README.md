@@ -101,7 +101,7 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 ## Databricks application
 
-The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalog `sutra`, volumes, grants) and deploys the bundle in `databricks.yml`. Deployment never starts a run.
+The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalog `sutra`, volumes, grants, SQL warehouse), applies the table migrations in `migrations/` with `alembic upgrade head`, and deploys the bundle in `databricks.yml`. A schema change is a new Alembic revision; `.venv/bin/alembic upgrade head --sql` prints its SQL without connecting. Deployment never starts a run.
 
 The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units` and `locators`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
 

@@ -8,12 +8,14 @@ on:
     paths:
       - .github/workflows/lakehouse.yml
       - infrastructure/lakehouse/**
+      - migrations/**
       - src/**
       - resources/**
       - databricks.yml
       - pyproject.toml
   pull_request:
     paths:
+      - migrations/**
       - src/**
       - resources/**
       - databricks.yml
@@ -43,10 +45,12 @@ jobs:
       - name: Unit tests
         run: |
           uv venv
-          uv pip install -e '.[methods,legacy]'
+          uv pip install -e '.[methods,legacy,migrate]'
           uv run --no-sync python -m unittest discover -s src -p 'test_*.py' -t src
+      - name: Render migrations
+        run: uv run --no-sync alembic upgrade head --sql
       - name: Lint
-        run: uvx ruff@0.17.6 check src/sutra/editions.py src/sutra/lake.py src/sutra/jobs
+        run: uvx ruff@0.17.6 check src/sutra/editions.py src/sutra/lake.py src/sutra/jobs migrations
 
   deploy:
     needs: test
@@ -75,6 +79,16 @@ jobs:
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
+          echo "DATABRICKS_WAREHOUSE_ID=$(terraform output -raw warehouse_id)" >> "$GITHUB_ENV"
+
+      - name: Migrate table schemas
+        run: |
+          set -euo pipefail
+          token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
+            --duration-seconds 300 --query WebIdentityToken --output text)
+          echo "::add-mask::$token"
+          export DATABRICKS_OIDC_TOKEN="$token"
+          uv run --extra migrate alembic upgrade head
 
       - name: Deploy job definitions
         run: |

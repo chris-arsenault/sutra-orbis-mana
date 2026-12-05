@@ -17,8 +17,9 @@ The application finds and presents computed comparisons between historical relig
 | Location | Responsibility |
 | --- | --- |
 | `src/sutra/sources/<source>.py`, `source.py`, `parsers/` | One file per upstream source: editions, pinned artifacts, extraction and cleaning rules, inventory, windows, alignment |
-| `src/sutra/editions.py`, `lake.py`, `jobs/` | Databricks application: one edition's artifact to silver rows; the managed Delta tables; job tasks run as wheel entry points ([design](docs/design/databricks-application.md)) |
-| `databricks.yml`, `resources/`, `infrastructure/lakehouse/` | Job definitions (bundle); catalogs, volumes, grants and secret scope (Terraform) |
+| `src/sutra/editions.py`, `lake.py`, `jobs/` | Databricks application: one edition's artifact to silver rows; row writes into the managed Delta tables; job tasks run as wheel entry points ([design](docs/design/databricks-application.md)) |
+| `migrations/` | Alembic revisions: every table schema and schema change, applied by the deploy |
+| `databricks.yml`, `resources/`, `infrastructure/lakehouse/` | Job definitions (bundle); catalog, schemas, volumes, grants, secret scope and SQL warehouse (Terraform) |
 | `src/sutra/pipeline.py`, `corpus.py`, `coverage.py` | Local staged builds scoped by source, edition and stage; run lineage; SQLite schema; verification |
 | `src/sutra/spans.py` | Editorial boundaries, mechanical windows and range membership |
 | `src/sutra/embedding.py`, `research.py`, `graph.py` | Embedding spaces and the paid-spend guard, cached vectors, comparison methods and typed adjacency |

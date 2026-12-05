@@ -49,7 +49,6 @@ def align(session, catalog, keys):
 def main():
     args = arguments()
     session = spark()
-    lake.ensure(session, args.catalog)
     folder = Path(volume(args.catalog, "bronze", "sources"))
     artifacts = {r.url: r.sha256 for r in session.table(f"{args.catalog}.bronze.artifacts").collect()}
     parsed_at = datetime.now(UTC)

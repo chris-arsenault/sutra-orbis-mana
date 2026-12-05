@@ -40,7 +40,6 @@ def main():
                                     "help": "Download unpinned URLs again"}))
     args.refresh = args.refresh == "true"
     session = spark()
-    lake.ensure(session, args.catalog, "bronze.artifacts")
     folder = Path(volume(args.catalog, "bronze", "sources"))
     recorded = {r.url: r.sha256 for r in session.table(f"{args.catalog}.bronze.artifacts").collect()}
 

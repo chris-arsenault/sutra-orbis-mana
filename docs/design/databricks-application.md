@@ -144,8 +144,11 @@ Edition rights are a column of `silver.editions` and are shown in the reader. Th
 ## Delivery
 
 Terraform in `infrastructure/lakehouse`, applied with the project's Databricks role, owns:
-- Data: the bucket, storage credential, external location, and both catalogs with their schemas and volumes.
+- Data: the bucket, storage credential, external location, and the catalog with its schemas and volumes.
 - Grants for the runtime service principals and the secret scope holding the OpenRouter key.
+- The SQL warehouse `sutra`: serverless, 2X-Small, stopping one minute after its last statement. It runs schema migrations during deploys and the operator's cost queries on `system.billing`, which Delta Sharing serves only inside Databricks. It serves no reads.
+
+Table schemas are Alembic revisions in `migrations/`, using the Databricks SQLAlchemy dialect. The deploy applies pending revisions on the warehouse as the deployer, and CI renders them offline on every push. Jobs write rows into existing tables only; no runtime identity may create a table.
 
 Terraform in `infrastructure/terraform`, applied by the shared Ahara CI, owns the reader: the `website`, `alb-api` and `cognito-app` modules from `ahara-tf-patterns`, plus the comparisons bucket.
 
@@ -153,7 +156,7 @@ The Ahara hub (`ahara-infra`, `databricks-account`) owns account-level resources
 
 A Declarative Automation Bundle at the repository root owns the three jobs, the MLflow experiment and the embedding endpoint with its AI Gateway configuration. It builds one Python wheel from the domain library, and the reader Lambda packages the same library. It has one target, deployed to the deployer's own workspace folder.
 
-GitHub Actions runs unit tests, `databricks bundle validate` and the frontend build on every push. On `main` it applies Terraform and runs `databricks bundle deploy`. Deployment creates definitions only. The researcher starts batch jobs.
+GitHub Actions runs unit tests, `databricks bundle validate` and the frontend build on every push. On `main` it applies Terraform, runs `alembic upgrade head` and runs `databricks bundle deploy`. Deployment creates definitions only. The researcher starts batch jobs.
 
 ## Code layout
 
