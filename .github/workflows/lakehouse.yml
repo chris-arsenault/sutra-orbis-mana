@@ -76,20 +76,6 @@ jobs:
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
 
-      - name: Remove the retired dev and prod deployments in /Workspace/Shared
-        run: |
-          set -euo pipefail
-          token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
-            --duration-seconds 300 --query WebIdentityToken --output text)
-          echo "::add-mask::$token"
-          export DATABRICKS_OIDC_TOKEN="$token"
-          databricks jobs list --output json \
-            | jq -r '.[] | select((.settings.deployment.metadata_file_path // "") | startswith("/Workspace/Shared/.bundle/sutra/")) | .job_id' \
-            | while read -r job; do echo "deleting job $job"; databricks jobs delete "$job"; done
-          if databricks workspace get-status /Workspace/Shared/.bundle/sutra >/dev/null 2>&1; then
-            databricks workspace delete /Workspace/Shared/.bundle/sutra --recursive
-          fi
-
       - name: Deploy job definitions
         run: |
           set -euo pipefail
