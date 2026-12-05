@@ -2,6 +2,7 @@ import argparse
 import fcntl
 import json
 from contextlib import closing
+from datetime import timedelta
 
 from .corpus import DATA, connect
 from .embedding import ACTIVE, DAILY_LIMIT, SPACES, SpendRefused
@@ -40,11 +41,11 @@ def main():
     change.add_argument("after", type=int)
     experiment = commands.add_parser("experiment", help="Research experiments on named slices").add_subparsers(
         dest="action", required=True)
-    trial = experiment.add_parser("run", help="Run a module in backend/experiments on a slice")
+    trial = experiment.add_parser("run", help="Run a module in the Databricks experiment job")
     trial.add_argument("module")
-    trial.add_argument("--slice", required=True)
+    trial.add_argument("--slice", default="development")
+    trial.add_argument("--snapshot", default="development-v1", help="Versioned input snapshot name")
     trial.add_argument("--set", action="append", default=[], metavar="PARAM=JSON", help="Override a parameter")
-    trial.add_argument("--spend-limit", type=float, metavar="USD", help=spend)
     trial.add_argument("--force", action="store_true", help="Run again even when an identical run finished")
     trial.add_argument("--holdout", action="store_true", help="Allow a holdout slice: final evaluation only")
     listing = experiment.add_parser("list", help="Experiment runs, newest first")
@@ -64,6 +65,9 @@ def main():
         from .server import serve
 
         serve(args.port)
+        return
+    if args.command == "experiment" and args.action == "run":
+        run_databricks_experiment(parser, args)
         return
     with closing(connect()) as db:
         try:
@@ -172,23 +176,36 @@ def experiment_(parser, args, db):
             state = r["stats"].get("error") or ("running or interrupted" if not r["finished"] else
                                                 json.dumps(r["stats"].get("metrics"), ensure_ascii=False))
             print(f"run {r['id']:>6} {r['started']} {r['scope']:40} {state}")
-    else:
-        overrides = {}
-        for item in args.set:
-            key, _, value = item.partition("=")
-            try:
-                overrides[key] = json.loads(value)
-            except json.JSONDecodeError:
-                parser.error(f"--set {key}: the value is JSON, e.g. 8, \"text\" or [2,4]")
+
+
+def run_databricks_experiment(parser, args):
+    from databricks.sdk import WorkspaceClient
+
+    overrides = {}
+    for item in args.set:
+        key, _, value = item.partition("=")
         try:
-            run_, reused = harness.execute(db, args.module, args.slice, overrides, args.spend_limit, args.force,
-                                           args.holdout)
-        except harness.ContractError as error:
-            raise SystemExit(f"Refused: {error}") from None
-        print(f"run {run_}{' (identical finished run reused)' if reused else ''}")
-        if isinstance(run_, int):
-            stats = json.loads(db.execute("SELECT stats FROM runs WHERE id=?", (run_,)).fetchone()[0])
-            print(json.dumps(stats, ensure_ascii=False, indent=1))
+            overrides[key] = json.loads(value)
+        except json.JSONDecodeError:
+            parser.error(f"--set {key}: the value is JSON, e.g. 8, \"text\" or [2,4]")
+
+    jobs = WorkspaceClient().jobs
+    name = "Sutra Orbis Mana experiments"
+    matches = list(jobs.list(name=name))
+    if len(matches) != 1:
+        parser.error(f"Expected one Databricks job named {name!r}, found {len(matches)}")
+    submitted = jobs.run_now(job_id=matches[0].job_id, job_parameters={
+        "module": args.module,
+        "slice": args.slice,
+        "snapshot": args.snapshot,
+        "parameters": json.dumps(overrides, ensure_ascii=False),
+        "force": str(args.force).lower(),
+        "holdout": str(args.holdout).lower(),
+    })
+    print(jobs.get_run(submitted.run_id).run_page_url, flush=True)
+    finished = submitted.result(timeout=timedelta(hours=1))
+    output = jobs.get_run_output(finished.tasks[0].run_id)
+    print(output.notebook_output.result)
 
 
 def print_comparison(db, args):

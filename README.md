@@ -103,6 +103,8 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 Run **Sutra Orbis Mana experiments** under **Jobs & Pipelines** in the Databricks workspace. The default module is `segment` on `development-v1`. Set `module` to a module in `backend/experiments` and pass overrides as a JSON object in `parameters`. The job stores results in `sutra_orbis_mana.research.experiment_runs`, tracks parameters and metrics in the workspace's **Sutra Orbis Mana** MLflow experiment, and returns a stable run key. Identical runs are reused unless you set `force` to `true`. The job uses cached inputs for paid models.
 
+With workspace authentication configured, `python -m backend experiment run segment` submits the same job. Use `--set PARAM=JSON` to override parameters.
+
 The **Lakehouse** deployment applies Terraform, prepares `development-v1` in Databricks, and verifies tracking with synthetic data. The default development snapshot contains Legge's Analects and Dao and Renouf's Book of the Dead, with cached vectors and Stanza participants and events. For a final holdout evaluation, choose its named slice and staged snapshot and set `holdout` to `true`.
 
 To evaluate a discovery run, use module `evaluate` and set `run` in `parameters` to the output run key. The job can also accept a `judgments` array, each entry with `subject`, `verdict`, `rationale`, `evidence`, and `source`. Judgments supplied to evaluate are stored with that evaluation. The default development input snapshot has no source-review judgments.

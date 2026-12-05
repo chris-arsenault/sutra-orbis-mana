@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from deltalake import DeltaTable
 
 from . import corpus, harness
+from .__main__ import main
 from .databricks_inputs import export_slice, load_slice
 from .databricks_runs import ExperimentStore, from_environment
 from .slices import Slice
@@ -26,6 +27,25 @@ SYNTHETIC = Slice("synthetic", "smoke", ("a", "b"), "")
 
 
 class DatabricksTests(unittest.TestCase):
+    def test_experiment_command_submits_workspace_job(self):
+        client = Mock()
+        client.jobs.list.return_value = [Mock(job_id=42)]
+        submitted = client.jobs.run_now.return_value
+        submitted.result.return_value.tasks = [Mock(run_id=999)]
+        with (
+            patch("sys.argv", ["backend", "experiment", "run", "segment", "--set", "seed=2", "--force"]),
+            patch("databricks.sdk.WorkspaceClient", return_value=client),
+            patch("backend.__main__.connect") as connect,
+            patch("builtins.print"),
+        ):
+            main()
+        connect.assert_not_called()
+        client.jobs.run_now.assert_called_once_with(job_id=42, job_parameters={
+            "module": "segment", "slice": "development", "snapshot": "development-v1", "parameters": '{"seed": 2}',
+            "force": "true", "holdout": "false",
+        })
+        client.jobs.get_run_output.assert_called_once_with(999)
+
     def exercise(self, db):
         fixture(db)
         experiment("databricks_fixture", record)
