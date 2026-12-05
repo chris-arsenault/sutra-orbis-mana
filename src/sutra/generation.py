@@ -1,12 +1,12 @@
 """Text generation through OpenRouter under the spend guard: machine translation of originals.
 
-A generator is one model under fixed settings. A task (backend/translation.py) supplies the
+A generator is one model under fixed settings. A task (sutra/translation.py) supplies the
 messages, a JSON schema for the answer, an output budget and a validation of the answer. The
 generator's descriptor, the task's name and version and its messages key a cache in
 `generations`, so an identical request is paid once. An answer that fails the schema or the
 validation is asked again once; a second failure raises.
 
-Every paid call passes the Budget in backend/embedding.py first, with an upper-bound estimate, and
+Every paid call passes the Budget in sutra/embedding.py first, with an upper-bound estimate, and
 is recorded in `spend` at the cost OpenRouter reports.
 """
 

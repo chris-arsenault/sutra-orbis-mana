@@ -1,20 +1,20 @@
 """Experiment harness: runs research methods on named slices with lineage and records their outputs.
 
-An experiment is a module in backend/experiments/ that declares
+An experiment is a module in sutra/experiments/ that declares
   EXPERIMENT    its ID in docs/design/narrative-experiments.dataset.json
   PARAMS        default parameters, as JSON values
   SPACE_PARAMS  the parameters that hold embedding space specs; a None value is an unused space
-  GENERATOR_PARAMS  the parameters that hold generator names (backend/generation.py); None is unused
+  GENERATOR_PARAMS  the parameters that hold generator names (sutra/generation.py); None is unused
   ROLE          "discovery" (default) or "evaluation"
   run(ctx)      the method, which reads and records only through ctx
 
 Each execution is a run of stage `experiment`. Its fingerprint covers the module's code and the
-backend modules it reaches, its parameters, the extract and spans outputs of the slice's editions,
+sutra modules it reaches, its parameters, the extract and spans outputs of the slice's editions,
 the descriptor of every space and generator it may use and, for an evaluation, the judgments it
 reads. Paid embedding and generation go through the run's --spend-limit. An
 identical finished run is reused. A failed run stays in `runs` with its error and without outputs.
 
-Outputs are rows keyed by run (backend/recording.py), so runs coexist and can be compared.
+Outputs are rows keyed by run (sutra/recording.py), so runs coexist and can be compared.
 Evaluation judgments are reachable only from evaluation modules, so discovery code cannot read them.
 """
 
@@ -41,11 +41,11 @@ from .slices import SLICES
 
 ROLES = ("discovery", "evaluation")
 # Source files reach an experiment through the slice's extract and spans digests, not its code.
-INDIRECT = ("backend.sources", "backend.parsers", "backend.slices", "backend.source")
+INDIRECT = ("sutra.sources", "sutra.parsers", "sutra.slices", "sutra.source")
 
 
 def module_digest(module):
-    """sha256 over an experiment module, this harness and the backend modules they reach."""
+    """sha256 over an experiment module, this harness and the sutra modules they reach."""
     seen, queue = set(), [module, sys.modules[__name__]]
     while queue:
         current = queue.pop()
@@ -54,7 +54,7 @@ def module_digest(module):
         seen.add(current.__name__)
         for value in vars(current).values():
             owner = value if isinstance(value, ModuleType) else sys.modules.get(getattr(value, "__module__", None) or "")
-            if (owner and owner.__name__.startswith("backend.") and getattr(owner, "__file__", None)
+            if (owner and owner.__name__.startswith("sutra.") and getattr(owner, "__file__", None)
                     and not owner.__name__.startswith(INDIRECT)):
                 queue.append(owner)
     root = Path(__file__).parents[1]
@@ -198,7 +198,7 @@ def record_judgment(db, subject, verdict, rationale, evidence, source, run=None)
 
 
 def load(name):
-    module = importlib.import_module(f"backend.experiments.{name}")
+    module = importlib.import_module(f"sutra.experiments.{name}")
     missing = [a for a in ("EXPERIMENT", "PARAMS", "run") if not hasattr(module, a)]
     if missing:
         raise ContractError(f"Experiment module {name} lacks {', '.join(missing)}")

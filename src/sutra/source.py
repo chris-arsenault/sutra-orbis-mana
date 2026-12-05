@@ -1,6 +1,6 @@
 """The contract between one source file and the pipeline.
 
-Each module in backend/sources describes one upstream source: the editions it supplies and the
+Each module in sutra/sources describes one upstream source: the editions it supplies and the
 rules that turn its pinned artifacts into native units, windows and alignments.
 
 Required module attributes:

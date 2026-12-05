@@ -33,9 +33,9 @@ class DatabricksTests(unittest.TestCase):
         submitted = client.jobs.run_now.return_value
         submitted.result.return_value.tasks = [Mock(run_id=999)]
         with (
-            patch("sys.argv", ["backend", "experiment", "run", "segment", "--set", "seed=2", "--force"]),
+            patch("sys.argv", ["sutra", "experiment", "run", "segment", "--set", "seed=2", "--force"]),
             patch("databricks.sdk.WorkspaceClient", return_value=client),
-            patch("backend.__main__.connect") as connect,
+            patch("sutra.__main__.connect") as connect,
             patch("builtins.print"),
         ):
             main()
@@ -76,7 +76,7 @@ class DatabricksTests(unittest.TestCase):
 
             api.update_run.side_effect = mark_finished
             with patch.dict(os.environ, {"SUTRA_MLFLOW_EXPERIMENT_ID": "42"}), patch(
-                "backend.databricks_runs.from_environment", return_value=store,
+                "sutra.databricks_runs.from_environment", return_value=store,
             ):
                 run = self.exercise(db)
             rows = DeltaTable(uri).to_pyarrow_table(engine="datafusion").to_pylist()

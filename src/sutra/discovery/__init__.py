@@ -1,5 +1,5 @@
 """Label-free discovery methods over ordered unit vectors. Pure functions over arrays and texts,
-shared by experiment modules (backend/experiments) and the compose and parallels build stages.
+shared by experiment modules (sutra/experiments) and the compose and parallels build stages.
 
   sequence     an edition as an ordered sequence of embedded native units
   lexical      tokens, inverse document frequency, sliding lexical cohesion and rare-token persistence

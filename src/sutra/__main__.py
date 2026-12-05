@@ -231,7 +231,7 @@ def print_comparison(db, args):
 
 def print_lineage(report):
     e = report["edition"]
-    print(f"{report['entity']}\n  {e['work']} · {e['edition']} ({e['language']}), source file backend/sources/{e['source']}.py")
+    print(f"{report['entity']}\n  {e['work']} · {e['edition']} ({e['language']}), source file src/sutra/sources/{e['source']}.py")
     a = report["artifact"]
     print(f"  artifact {a['url']}\n    sha256 {a['sha256']}\n    local  {a['path']}")
     for r in report["runs"]:

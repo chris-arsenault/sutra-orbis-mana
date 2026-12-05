@@ -1,7 +1,7 @@
 """Machine translation requests for originals that have no aligned English edition.
 
 A Task supplies the messages, a strict JSON schema, an output budget and a check that validates
-the answer; backend/generation.py asks the model, caches the answer and spends under the budget.
+the answer; sutra/generation.py asks the model, caches the answer and spends under the budget.
 Passages are shown as "[unit id] text" and the answer gives one English text per passage, by id,
 in the order shown.
 """

@@ -43,8 +43,8 @@ class PipelineTests(unittest.TestCase):
 
     def build(self, body, edition=None, stages=("extract", "spans")):
         with (
-            patch("backend.pipeline.download", return_value=body),
-            patch.dict("backend.sources.scrollmapper_bible.COLLECTIONS", JPS=["Genesis"]),
+            patch("sutra.pipeline.download", return_value=body),
+            patch.dict("sutra.sources.scrollmapper_bible.COLLECTIONS", JPS=["Genesis"]),
             patch.dict(EDITIONS, {"gen-jps": edition or EDITIONS["gen-jps"]}),
         ):
             return Build(self.db, {"gen-jps"}, stages, log=lambda _: None).execute()
@@ -155,12 +155,12 @@ class ComparisonTests(unittest.TestCase):
                 "pairs": [{"left": left[0], "right": "f/1", "score": score}],
             }
 
-        with patch("backend.comparisons.compare", return_value=result(["e/1", "e/2"], 0.5)):
+        with patch("sutra.comparisons.compare", return_value=result(["e/1", "e/2"], 0.5)):
             first = saved_compare(db, index, "window/e/1", None, "f/1")
-        with patch("backend.comparisons.compare", return_value=result(["e/1", "e/2"], 0.5, run=7)):
+        with patch("sutra.comparisons.compare", return_value=result(["e/1", "e/2"], 0.5, run=7)):
             again = saved_compare(db, index, "window/e/1", None, "f/1")
         self.assertEqual(again["run"]["run"], first["run"]["run"], "new run ids alone are not a change")
-        with patch("backend.comparisons.compare", return_value=result(["e/1", "e/3"], 0.6, run=8)):
+        with patch("sutra.comparisons.compare", return_value=result(["e/1", "e/3"], 0.6, run=8)):
             changed = saved_compare(db, index, "window/e/1", None, "f/1")
         self.assertEqual(len(changed["history"]), 2)
         c = changed["changes"]
@@ -202,7 +202,7 @@ class NeighborStageTests(unittest.TestCase):
             return db.execute("SELECT max(c) FROM (SELECT count(*) c FROM edges WHERE kind='semantic neighbor' GROUP BY src)").fetchone()[0]
 
         self.assertEqual(build(), 3)
-        with patch("backend.graph.NEIGHBORS", 2):
+        with patch("sutra.graph.NEIGHBORS", 2):
             self.assertEqual(build(), 2, "stored neighbors from other parameters are not patched")
 
 

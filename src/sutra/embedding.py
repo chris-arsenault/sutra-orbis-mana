@@ -388,7 +388,7 @@ class Index:
     def __init__(self, db):
         row = db.execute("SELECT value FROM settings WHERE key='space'").fetchone()
         if not row:
-            raise ValueError("Build the local embedding index with python -m backend build.")
+            raise ValueError("Build the local embedding index with python -m sutra build.")
         self.space = row[0]
         self.vectors = {}
         self.multipart = set()

@@ -1,0 +1,39 @@
+[project]
+name = "sutra"
+version = "0.1.0"
+description = "Computed comparisons between historical religious passages across traditions"
+requires-python = ">=3.12"
+# Parsing every source needs these; the corpus job and the reader install the same package.
+dependencies = [
+    "numpy==2.5.5",
+    "beautifulsoup4==4.15.0",
+    "html5lib==1.1",
+    "pypdf==7.2.0",
+    # pypdf decodes embedded font encodings with fontTools.
+    "fonttools==4.69.1",
+]
+
+[project.optional-dependencies]
+# Linear assignment for structure-mapping participant correspondences.
+methods = ["scipy==1.18.1"]
+# English participant extraction (named entities and coreference) on the CPU. torch comes from the
+# CPU wheel index.
+linguistics = ["torch==2.15.0", "stanza==1.15.1", "transformers==5.26.0", "peft==0.22.0"]
+# The local research database's lakehouse export, replaced by the experiment job.
+legacy = ["databricks-sdk==0.172.0", "deltalake==1.7.0", "pyarrow==26.0.1"]
+
+# Tasks of the Databricks jobs, run by python_wheel_task.
+[project.scripts]
+sutra-acquire = "sutra.jobs.acquire:main"
+sutra-parse = "sutra.jobs.parse:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sutra"]
+
+[tool.ruff]
+line-length = 120
+src = ["src", "jobs", "api", "tools"]

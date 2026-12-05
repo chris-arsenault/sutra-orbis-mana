@@ -1,4 +1,4 @@
-"""Windows are mechanical retrieval candidates, defined per source in backend/sources and compiled
+"""Windows are mechanical retrieval candidates, defined per source in sutra/sources and compiled
 here for one edition at a time."""
 
 from itertools import groupby
@@ -7,19 +7,23 @@ NUMBERS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 8: "eight", 10:
 
 
 def edition_spans(db, edition, rule):
-    """Windows and their memberships for one edition.
+    """Windows and their memberships for one edition in the local database."""
+    rows = db.execute("SELECT id,section FROM units WHERE edition_id=? ORDER BY pos", (edition,)).fetchall()
+    return window_rows(edition, [(r["id"], r["section"]) for r in rows], rule)
+
+
+def window_rows(edition, units, rule):
+    """Windows and their memberships for one edition's (unit id, section) pairs in native order.
 
     Windows hold `rule.size` consecutive native units and advance by `rule.stride`. A window never
-    crosses a section boundary."""
-    rows = db.execute(
-        "SELECT id,pos,section,ref FROM units WHERE edition_id=? ORDER BY pos", (edition,)
-    ).fetchall()
+    crosses a section boundary. Returns (window id, edition, title, kind, description) rows and
+    (window id, unit id, position) rows."""
     spans, members = [], []
     size = NUMBERS.get(rule.size, str(rule.size))
     stride = NUMBERS.get(rule.stride, str(rule.stride))
     # Consecutive positions sharing a section label form one run; a recurring label starts a new run.
-    for section, run in groupby(rows, key=lambda r: r["section"]):
-        units = [r["id"] for r in run]
+    for section, run in groupby(units, key=lambda r: r[1]):
+        units = [r[0] for r in run]
         for start in range(0, len(units) - 1, rule.stride):
             window = units[start : start + rule.size]
             key = f"window/{window[0]}"

@@ -51,7 +51,7 @@ One catalog per environment, `sutra` and `sutra_dev`, with managed storage in th
 
 | Schema | Contents | Written by |
 | --- | --- | --- |
-| `bronze` | Volume `sources`: upstream files named by SHA-256 | `corpus` |
+| `bronze` | Volume `sources`: upstream files named by SHA-256. `artifacts`: the snapshot SHA-256 of each URL, which unpinned editions parse | `corpus` |
 | `silver` | `editions` (with rights and artifact SHA), `units`, `locators`, `windows`, `window_members` | `corpus` |
 | `enrichment` | `embeddings` (model, input_sha, vector), `translations` (translator, input_sha, text, batch), `parses` (parser version, input_sha, mentions, chains, events). Volume `translation_inbox`: translation batch files awaiting load | `corpus`, inserting only missing keys; the researcher's sessions upload to the inbox |
 | `gold` | `neighbors` (top k across traditions per unit and window per model; k is the reader's candidate depth, chosen in M5), `witness_alignments`, released discovery views | `corpus`, releases |
@@ -66,7 +66,7 @@ The source registry in code owns edition identity, reference numbering and right
 
 The Lakeflow Job `corpus` runs on demand. Parameters choose the editions and models. The `dev` target uses a short edition list.
 
-1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash.
+1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash. 336 of the 503 editions have no pinned checksum; their URL's first download is recorded in `bronze.artifacts` and stays the snapshot until a run sets `refresh`.
 2. `parse`: run each source module over its artifact and replace that edition's rows in `silver` (`replaceWhere` by edition). Inventory checks fail the task on a violation: counts, contiguous positions, windows within one section, alignment endpoints. Rebuild `witness_alignments` for affected witness groups.
 3. `embed`: compute the tokens and cost of the input hashes that have no embedding, and stop if that exceeds `max_usd`. Then `MERGE` them with `ai_query`. Each input is paid for once.
 4. `load_translations`: validate the batch files in `translation_inbox` and `MERGE` them into `enrichment.translations`. Each row must match a current unit's input hash and must not already have a translation from that translator. Loaded files move to `translation_inbox/loaded/`.
@@ -124,18 +124,20 @@ The reader reads each table's latest version. Writes happen only in batches the 
 | `sutra-jobs` (runs `corpus`, `experiment`) | Writes `bronze`, `silver`, `enrichment`, `gold` and `research`; queries model endpoints; no access to `evaluation` |
 | `sutra-evaluation` (runs `evaluate`) | Reads `research`; reads and writes `evaluation` |
 | `sutra-reader` (reader Lambda, AWS outbound federation) | `EXTERNAL USE SCHEMA` and `SELECT` on `silver`, `enrichment` and `gold`; `READ VOLUME` on `sources` |
+| `sutra-operator` (the researcher's terminal, OAuth M2M secret in SSM `/ahara/sutra-orbis-mana/databricks/operator/`) | `EXTERNAL USE SCHEMA` and `SELECT` on `bronze`, `silver`, `enrichment`, `gold` and `research`; reads and writes the `sources` and `translation_inbox` volumes; writes the `sutra` secret scope; `CAN_MANAGE_RUN` on the jobs. No table writes and no compute of its own |
 | Researcher group | Reads everything; writes `evaluation`, `research.releases` and the `translation_inbox` volume; runs jobs |
 
 Edition rights are a column of `silver.editions` and are shown in the reader. The reader is behind Cognito and the originals stay in the private bucket. Any publication beyond that is checked per edition.
 
 ## Delivery
 
-Terraform in `infrastructure/terraform` owns:
-- Data: the bucket, storage credential, external location, both catalogs with their schemas and volumes, and external data access.
-- Identity: the service principals, grants, the reader's federation policy, the secret scope holding the OpenRouter key, the usage policy and budgets.
-- The reader: the `website` and `alb-api` modules from `ahara-tf-patterns`, plus the comparisons bucket.
+Terraform in `infrastructure/lakehouse`, applied with the project's Databricks role, owns:
+- Data: the bucket, storage credential, external location, and both catalogs with their schemas and volumes.
+- Grants for the runtime service principals and the secret scope holding the OpenRouter key.
 
-The Ahara hub owns account-level resources and the deployer's GitHub federation policy. Data containers stay out of the bundle, so `bundle destroy` cannot drop data.
+Terraform in `infrastructure/terraform`, applied by the shared Ahara CI, owns the reader: the `website`, `alb-api` and `cognito-app` modules from `ahara-tf-patterns`, plus the comparisons bucket.
+
+The Ahara hub (`ahara-infra`, `databricks-account`) owns account-level resources: the deployer and its GitHub federation, the jobs, evaluation, reader and operator service principals, the reader's federation policy, the operator's secret, and the deployer's right to run jobs as the jobs and evaluation principals. External data access is enabled on the metastore there. A serverless budget policy was refused to the hub deployer (`missing CreateBudgetPolicyPermission`); jobs carry a `project` tag instead. Data containers stay out of the bundle, so `bundle destroy` cannot drop data.
 
 A Declarative Automation Bundle at the repository root owns the three jobs, the MLflow experiment and the embedding endpoint with its AI Gateway configuration. It builds one Python wheel from the domain library, and the reader Lambda packages the same library. Targets are `dev` (development mode, `sutra_dev`, short edition list) and `prod`.
 
@@ -147,12 +149,14 @@ GitHub Actions runs unit tests, `databricks bundle validate` and the frontend bu
 | --- | --- |
 | `src/sutra/sources/`, `src/sutra/parsers/` | Source registry and parsers: artifact bytes to rows |
 | `src/sutra/spans.py`, `src/sutra/methods/`, `src/sutra/discovery/`, `src/sutra/experiments/` | Windows, comparison and discovery methods as pure functions; experiment modules |
-| `jobs/` | `acquire`, `parse`, `embed`, `load_translations`, `linguistics`, `neighbors`, `experiment`, `evaluate` |
+| `src/sutra/editions.py`, `src/sutra/lake.py` | One edition's artifact to silver rows; table definitions and replace-by-key writes |
+| `src/sutra/jobs/` | Job tasks as wheel console scripts (`sutra-acquire`, `sutra-parse`, …) run by `python_wheel_task` |
 | `src/sutra/translation.md`, `tools/translations.py` | Translation instructions; the session helper that lists untranslated passages and uploads a batch |
 | `api/` | Reader Lambda: routes, DuckDB access, credential and token caching |
 | `frontend/` | React reader |
 | `resources/`, `databricks.yml` | Bundle definitions |
-| `infrastructure/terraform/` | Data, identity and reader infrastructure |
+| `infrastructure/lakehouse/` | Data containers and grants |
+| `infrastructure/terraform/` | Reader infrastructure |
 
 Pure functions take rows and arrays and return rows. Unit tests run them locally on fixtures, without Spark or a workspace.
 

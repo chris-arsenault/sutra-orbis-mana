@@ -36,7 +36,7 @@ def fixture(db):
 
 
 def experiment(name, body, params=None, role="discovery", space_params=()):
-    module = ModuleType(f"backend.experiments.{name}")
+    module = ModuleType(f"sutra.experiments.{name}")
     module.__file__ = __file__
     module.EXPERIMENT, module.PARAMS, module.ROLE, module.SPACE_PARAMS = "TEST-01", params or {"k": 1}, role, space_params
     module.run = body

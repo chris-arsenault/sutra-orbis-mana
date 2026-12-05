@@ -1,12 +1,23 @@
 name: Lakehouse
 
-# Deploys the Databricks application's data, identity and job definitions. It never starts a job.
+# Tests the domain library, then deploys the Databricks application's data, identity and job
+# definitions. Deployment never starts a job.
 on:
   push:
     branches: [main]
     paths:
       - .github/workflows/lakehouse.yml
       - infrastructure/lakehouse/**
+      - src/**
+      - resources/**
+      - databricks.yml
+      - pyproject.toml
+  pull_request:
+    paths:
+      - src/**
+      - resources/**
+      - databricks.yml
+      - pyproject.toml
   workflow_dispatch:
 
 permissions:
@@ -14,7 +25,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: sutra-lakehouse
+  group: sutra-lakehouse-${{ github.ref }}
 
 env:
   DATABRICKS_HOST: https://dbc-26ad6f82-50f2.cloud.databricks.com
@@ -22,7 +33,23 @@ env:
   DATABRICKS_AUTH_TYPE: env-oidc
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        run: |
+          uv venv
+          uv pip install -e '.[methods,legacy]'
+          uv run --no-sync python -m unittest discover -s src -p 'test_*.py' -t src
+      - name: Lint
+        run: uvx ruff check src/sutra/editions.py src/sutra/lake.py src/sutra/jobs
+
   deploy:
+    needs: test
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -31,6 +58,8 @@ jobs:
         with:
           terraform_version: '1.14.0'
           terraform_wrapper: false
+      - uses: astral-sh/setup-uv@v7
+      - uses: databricks/setup-cli@main
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::559098897826:role/ahara-sutra-orbis-mana-databricks
@@ -46,3 +75,14 @@ jobs:
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
+
+      - name: Deploy job definitions
+        run: |
+          set -euo pipefail
+          for target in dev prod; do
+            token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
+              --duration-seconds 300 --query WebIdentityToken --output text)
+            echo "::add-mask::$token"
+            DATABRICKS_OIDC_TOKEN="$token" databricks bundle validate -t "$target"
+            DATABRICKS_OIDC_TOKEN="$token" databricks bundle deploy -t "$target" --auto-approve
+          done

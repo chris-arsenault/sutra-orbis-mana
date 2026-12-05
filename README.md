@@ -12,13 +12,13 @@ make build
 make serve
 ```
 
-Open `http://127.0.0.1:8371`. The first build downloads public editions; embedding them is a paid step with its own spend limit (see below). After the build, reading, graph traversal, and comparison work offline. The server binds to loopback. Use `.venv/bin/python -m backend serve --port 8372` to select another port.
+Open `http://127.0.0.1:8371`. The first build downloads public editions; embedding them is a paid step with its own spend limit (see below). After the build, reading, graph traversal, and comparison work offline. The server binds to loopback. Use `.venv/bin/python -m sutra serve --port 8372` to select another port.
 
 The SQLite database and original source artifacts live under `.local/`. Set `SUTRA_DATA` before each command to use a different directory. A failed acquisition records the edition and error in `attempts` and retains any previously acquired text. Rebuilding reuses vectors with identical model settings and input hashes.
 
 ## Sources and rebuilds
 
-Each upstream source has one file in `backend/sources/`. It declares the source's editions and pinned artifacts, the extraction and cleaning rules, an independent inventory check, the window rule and alignment between witnesses. Formats shared by several sources live in `backend/parsers/`. The contract is in `backend/source.py`.
+Each upstream source has one file in `src/sutra/sources/`. It declares the source's editions and pinned artifacts, the extraction and cleaning rules, an independent inventory check, the window rule and alignment between witnesses. Formats shared by several sources live in `src/sutra/parsers/`. The contract is in `src/sutra/source.py`.
 
 `build` reruns only stale work. Each stage records a run with its parameters, input digests, output digest and dates, and every derived row names the run that produced it:
 
@@ -44,11 +44,11 @@ Each upstream source has one file in `backend/sources/`. It declares the source'
 A stage reruns when its parameters or upstream outputs change. An upstream rerun with identical output leaves everything below it current.
 
 ```sh
-.venv/bin/python -m backend status                          # stale stages and the reason for each
-.venv/bin/python -m backend build --source ebl              # one source through every downstream stage
-.venv/bin/python -m backend build --edition gen-jps --stage extract --stage spans
-.venv/bin/python -m backend build --source quran_api --force
-.venv/bin/python -m backend lineage gen-jps/6:14            # runs behind a passage, span or edition
+.venv/bin/python -m sutra status                          # stale stages and the reason for each
+.venv/bin/python -m sutra build --source ebl              # one source through every downstream stage
+.venv/bin/python -m sutra build --edition gen-jps --stage extract --stage spans
+.venv/bin/python -m sutra build --source quran_api --force
+.venv/bin/python -m sutra lineage gen-jps/6:14            # runs behind a passage, span or edition
 ```
 
 The reader's `/api/lineage?id=` returns the same record.
@@ -56,8 +56,8 @@ The reader's `/api/lineage?id=` returns the same record.
 Each comparison is saved as a dated run of stage `compare`. Its fingerprint covers both sides' units and text, embedding input digests and the active space. Reopening an unchanged pair returns the saved run. After a source or window change, the next comparison records a new run with score, boundary and evidence changes against the previous one. The reader shows the run history under the comparison scores.
 
 ```sh
-.venv/bin/python -m backend compare window/analects-legge/XVII.XVI window/dao/65   # saves a run, or reuses the current one
-.venv/bin/python -m backend diff BEFORE AFTER                      # any two saved run ids of a comparison
+.venv/bin/python -m sutra compare window/analects-legge/XVII.XVI window/dao/65   # saves a run, or reuses the current one
+.venv/bin/python -m sutra diff BEFORE AFTER                      # any two saved run ids of a comparison
 ```
 
 ## Explore the corpus
@@ -79,9 +79,9 @@ The source files pin repository commits or source checksums. Adapters retain ord
 
 Windows are mechanical search candidates: consecutive native units within one source section. Each source file sets their size and stride, by default six units advancing by three. Their boundaries are hypotheses. A comparison can also use any contiguous range of native units. Edition and passage links lead back to the underlying evidence.
 
-Semantic retrieval uses one embedding space at a time: a model under fixed input settings, defined in `backend/embedding.py`, which also names the active space and the languages it embeds. The active space is Qwen3-Embedding-8B through OpenRouter, restricted to hosts with zero data retention; the local English Nomic v1.5 model is defined beside it. Every space's vectors stay cached, so switching back costs nothing. SQLite stores normalized vectors, the space descriptor, input hashes and character offsets.
+Semantic retrieval uses one embedding space at a time: a model under fixed input settings, defined in `src/sutra/embedding.py`, which also names the active space and the languages it embeds. The active space is Qwen3-Embedding-8B through OpenRouter, restricted to hosts with zero data retention; the local English Nomic v1.5 model is defined beside it. Every space's vectors stay cached, so switching back costs nothing. SQLite stores normalized vectors, the space descriptor, input hashes and character offsets.
 
-OpenRouter spaces are paid per token and read the API key from `OPENROUTER_API_KEY`. A command that would call one refuses to run without `--spend-limit USD`, stops before it would exceed that limit or the daily limit in `backend/embedding.py`, and records every call's tokens and cost in the `spend` table. The same guard and the same daily limit cover the language models that write machine translations (`backend/generation.py`), whose answers are cached so an identical request is paid once. `build --dry-run` estimates the cost of the uncached texts and requests, and `spend` lists recorded spending by day. In this environment, run paid commands through `with-cred --`, which supplies the key. Oversized inputs retain traceable parts. Similarity search scans eligible vectors locally. The comparison methods use different evidence:
+OpenRouter spaces are paid per token and read the API key from `OPENROUTER_API_KEY`. A command that would call one refuses to run without `--spend-limit USD`, stops before it would exceed that limit or the daily limit in `src/sutra/embedding.py`, and records every call's tokens and cost in the `spend` table. The same guard and the same daily limit cover the language models that write machine translations (`src/sutra/generation.py`), whose answers are cached so an identical request is paid once. `build --dry-run` estimates the cost of the uncached texts and requests, and `spend` lists recorded spending by day. In this environment, run paid commands through `with-cred --`, which supplies the key. Oversized inputs retain traceable parts. Similarity search scans eligible vectors locally. The comparison methods use different evidence:
 
 | Method | Interpretation |
 | --- | --- |
@@ -97,19 +97,21 @@ The graph indexes directed edges in both directions in SQLite. It stores source 
 
 Scores express resemblance under the displayed method. Establishing historical influence, a theological contradiction or a common source requires independent evidence. Missing manuscript material, a translator’s vocabulary, window boundaries and the composition of the candidate set can all change a ranking. Two translations of the same target can occupy two result positions.
 
-Run `make evaluate` to measure how well the active space recovers the same native reference across two editions of one work: English translations of the Qur'an and Genesis, and Arabic, Hebrew, Greek, Pāli and Akkadian witnesses against English. `with-cred -- .venv/bin/python -m backend evaluate --space qwen3-8b-1024 --space nomic-v1.5 --spend-limit 0.1` compares spaces on the same sample and projects the cost of embedding the corpus in each paid space from measured tokens per character. These are controls on the embedding space, not research findings. Original-language reading and edition alignment remain available even where semantic quality is unestablished.
+Run `make evaluate` to measure how well the active space recovers the same native reference across two editions of one work: English translations of the Qur'an and Genesis, and Arabic, Hebrew, Greek, Pāli and Akkadian witnesses against English. `with-cred -- .venv/bin/python -m sutra evaluate --space qwen3-8b-1024 --space nomic-v1.5 --spend-limit 0.1` compares spaces on the same sample and projects the cost of embedding the corpus in each paid space from measured tokens per character. These are controls on the embedding space, not research findings. Original-language reading and edition alignment remain available even where semantic quality is unestablished.
+
+## Databricks application
+
+The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalogs `sutra` and `sutra_dev`, volumes, grants) and deploys the bundle in `databricks.yml` to the `dev` and `prod` targets. Deployment never starts a run.
+
+The `corpus` job (`[dev] corpus` in `dev`) takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units`, `locators`, `windows` and `window_members`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
+
+```bash
+with-cred -- databricks jobs run-now --json '{"job_id": JOB_ID, "job_parameters": {"editions": "dao"}}'
+```
 
 ## Research experiments
 
-Run **Sutra Orbis Mana experiments** under **Jobs & Pipelines** in the Databricks workspace. Set `module` to a module in `backend/experiments`, select an existing `slice` and `snapshot`, and pass overrides as a JSON object in `parameters`. The job stores results in `sutra_orbis_mana.research.experiment_runs`, tracks parameters and metrics in the workspace's **Sutra Orbis Mana** MLflow experiment, and returns a stable run key. Identical runs are reused unless you set `force` to `true`. The job uses cached inputs for paid models.
-
-With workspace authentication configured, `python -m backend experiment run segment` submits the same job. Use `--set PARAM=JSON` to override parameters.
-
-The **Lakehouse** deployment applies Terraform. Corpus preparation and snapshot publication use the corpus pipeline and the slice exporter. The experiment job reads version 0 of each input table from the selected snapshot. The default is `segment` on the `lakehouse-dev-v1` smoke snapshot, which contains Legge's Analects and Dao and Renouf's Book of the Dead with cached vectors. For a final holdout evaluation, choose its named slice and staged snapshot and set `holdout` to `true`.
-
-To evaluate a discovery run, use module `evaluate` and set `run` in `parameters` to the output run key. The job can also accept a `judgments` array, each entry with `subject`, `verdict`, `rationale`, `evidence`, and `source`. Judgments supplied to evaluate are stored with that evaluation.
-
-Discovery methods live in `backend/discovery/` as functions over ordered unit vectors and texts:
+Discovery methods live in `src/sutra/discovery/` as functions over ordered unit vectors and texts:
 - multiscale boundary evidence and boundary choice;
 - participant continuity and threads from entity and coreference chains;
 - hierarchical composition and discontinuous resumption;
@@ -120,6 +122,6 @@ Discovery methods live in `backend/discovery/` as functions over ordered unit ve
 - calibration against shuffled and unrelated nulls;
 - independent comparison views, rank fusion and evaluation measures.
 
-Participants and events are extracted from English text by Stanza on the CPU (`backend/entities.py`). Other languages receive threads from an aligned translation, or from a machine translation when no English edition is aligned. The discovery stages run the methods with defaults in `backend/discovery/recipe.py`. The application reads materialized runs through the inspector, graph and comparison view. Databricks experiments run the same functions with different parameters on named edition slices ([design](docs/design/narrative-discovery.md)). The [experiment registry](docs/design/narrative-experiments.dataset.json) lists the questions and the runs behind results.
+Participants and events are extracted from English text by Stanza on the CPU (`src/sutra/entities.py`). Other languages receive threads from an aligned translation, or from a machine translation when no English edition is aligned. The discovery stages run the methods with defaults in `src/sutra/discovery/recipe.py`. The application reads materialized runs through the inspector, graph and comparison view. Databricks experiments run the same functions with different parameters on named edition slices ([design](docs/design/narrative-discovery.md)). The [experiment registry](docs/design/narrative-experiments.dataset.json) lists the questions and the runs behind results.
 
-Run `make check` for backend regression tests, frontend lint, TypeScript and a production frontend build. After `make build`, run `make verify` to reconcile the local editions and reference inventories against the acquired artifacts, the current source files, the semantic index, window contiguity, graph endpoints and the lineage records.
+Run `make check` for library regression tests, frontend lint, TypeScript and a production frontend build. After `make build`, run `make verify` to reconcile the local editions and reference inventories against the acquired artifacts, the current source files, the semantic index, window contiguity, graph endpoints and the lineage records.

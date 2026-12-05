@@ -3,7 +3,7 @@ comparative discovery pipelines.
 
 The defaults are untuned starting points from the design; experiments override them by name,
 and the build stages use them as declared here. Results are written through a recorder
-(backend.recording.Recorder), which enforces the data contract.
+(sutra.recording.Recorder), which enforces the data contract.
 """
 
 import math
@@ -78,7 +78,7 @@ ALIGN = {
     "seed": 0,
 }
 
-# Participant extraction (backend/entities.py) over an edition's ordered units.
+# Participant extraction (sutra/entities.py) over an edition's ordered units.
 ENTITIES = {
     "block_chars": 5000,             # units of one section read together, so coreference crosses units
 }
@@ -99,7 +99,7 @@ PORT = {
     "min_coverage": 0.5,             # share of members that must have an aligned original unit
 }
 
-# Machine translation of originals with no aligned English edition (backend/translation.py).
+# Machine translation of originals with no aligned English edition (sutra/translation.py).
 TRANSLATE = {
     "generator": "haiku-5.5",
     "block_chars": 3000,             # consecutive passages of one section translated together

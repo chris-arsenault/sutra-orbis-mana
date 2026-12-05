@@ -1,4 +1,4 @@
-"""Local database and pinned source artifacts. Source rules live in backend/sources."""
+"""Local database and pinned source artifacts. Source rules live in sutra/sources."""
 
 import hashlib
 import os
@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(os.environ.get("SUTRA_DATA", ROOT / ".local"))
 
 

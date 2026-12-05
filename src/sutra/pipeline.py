@@ -61,7 +61,7 @@ from .generation import generate_many, generator, generator_key, uncached
 from .embedding import (Budget, Index, active, edition_inputs, edition_vectors, embed_missing, estimate, recipe,
                         space_key)
 from .recording import Recorder, discard, outputs
-from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, windows
+from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, native_rows, windows
 from .spans import edition_spans
 from .translation import translate as translation_task
 
@@ -106,19 +106,6 @@ def now():
 
 def fingerprint(*parts):
     return digest(json.dumps(parts, sort_keys=True, ensure_ascii=False, default=list).encode())
-
-
-def native_rows(edition, raw):
-    """Units as (section, ref, text, locator) after the contract checks every source shares."""
-    module = SOURCES[SOURCE_OF[edition.id]]
-    rows = [tuple(r) + (None,) * (4 - len(r)) for r in module.units(edition, raw)]
-    if any(not ref or not isinstance(text, str) for _, ref, text, _ in rows):
-        raise ValueError("Missing native units or references")
-    if not rows and not getattr(module, "EMPTY_OK", False):
-        raise ValueError("The source yielded no native units")
-    if rows and not getattr(module, "BLANK_OK", False) and not any(t.strip() for _, _, t, _ in rows):
-        raise ValueError("Every native unit is blank")
-    return rows
 
 
 class Build:

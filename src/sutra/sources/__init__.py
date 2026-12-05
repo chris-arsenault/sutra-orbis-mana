@@ -1,4 +1,4 @@
-"""One module per upstream source. See backend/source.py for the contract."""
+"""One module per upstream source. See sutra/source.py for the contract."""
 
 import hashlib
 import importlib
@@ -34,6 +34,19 @@ for _name, _module in SOURCES.items():
         SOURCE_OF[_edition.id] = _name
 
 
+def native_rows(edition, raw):
+    """Units as (section, ref, text, locator) after the contract checks every source shares."""
+    module = SOURCES[SOURCE_OF[edition.id]]
+    rows = [tuple(r) + (None,) * (4 - len(r)) for r in module.units(edition, raw)]
+    if any(not ref or not isinstance(text, str) for _, ref, text, _ in rows):
+        raise ValueError("Missing native units or references")
+    if not rows and not getattr(module, "EMPTY_OK", False):
+        raise ValueError("The source yielded no native units")
+    if rows and not getattr(module, "BLANK_OK", False) and not any(t.strip() for _, _, t, _ in rows):
+        raise ValueError("Every native unit is blank")
+    return rows
+
+
 def windows(edition):
     rule = getattr(SOURCES[SOURCE_OF[edition.id]], "WINDOWS", Windows())
     return rule(edition) if callable(rule) else rule
@@ -52,12 +65,12 @@ def code_digest(source):
     files = {Path(module.__file__)}
     for value in vars(module).values():
         owner = value if isinstance(value, ModuleType) else sys.modules.get(getattr(value, "__module__", ""))
-        if owner and owner.__name__.startswith("backend.parsers"):
+        if owner and owner.__name__.startswith("sutra.parsers"):
             files.add(Path(owner.__file__))
             # Parser modules may build on one another.
             for dep in vars(owner).values():
                 inner = sys.modules.get(getattr(dep, "__module__", "")) if not isinstance(dep, ModuleType) else dep
-                if inner and inner.__name__.startswith("backend.parsers"):
+                if inner and inner.__name__.startswith("sutra.parsers"):
                     files.add(Path(inner.__file__))
     files.add(Path(__file__).parent.parent / "source.py")
     h = hashlib.sha256()

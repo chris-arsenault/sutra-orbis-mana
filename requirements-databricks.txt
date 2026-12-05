@@ -1,3 +1,0 @@
-databricks-sdk==0.172.0
-deltalake==1.7.0
-pyarrow==26.0.1

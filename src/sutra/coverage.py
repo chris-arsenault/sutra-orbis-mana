@@ -7,8 +7,8 @@ from itertools import groupby
 from .corpus import ROOT, artifact_path, digest
 from .embedding import active
 from .compositions import SERVED
-from .pipeline import DISCOVERY, Build, native_rows
-from .sources import EDITIONS, SOURCE_OF, SOURCES
+from .pipeline import DISCOVERY, Build
+from .sources import EDITIONS, SOURCE_OF, SOURCES, native_rows
 
 
 def verify_library(db):

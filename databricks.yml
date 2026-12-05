@@ -1,0 +1,53 @@
+# Jobs of the Databricks application. Data containers and grants are Terraform's
+# (infrastructure/lakehouse); deploying this bundle creates definitions and never starts a run.
+bundle:
+  name: sutra
+
+include:
+  - resources/*.yml
+
+artifacts:
+  sutra:
+    type: whl
+    build: uv build --wheel
+    path: .
+    # A distinct version per deploy, so serverless environments never reuse a cached wheel.
+    dynamic_version: true
+
+variables:
+  catalog:
+    description: Unity Catalog catalog the jobs read and write
+  editions:
+    description: Default edition IDs, comma-separated; empty selects every edition
+    default: ""
+
+workspace:
+  host: https://dbc-26ad6f82-50f2.cloud.databricks.com
+
+# The jobs identity owns every table it writes; it has no access to the evaluation schema.
+run_as:
+  service_principal_name: a529d872-d589-47d5-828f-0f5f69e3e630
+
+permissions:
+  # The operator identity starts runs from the researcher's terminal.
+  - service_principal_name: 85c53a8b-e135-4885-a50f-c7da2b5bdbaa
+    level: CAN_MANAGE_RUN
+
+targets:
+  dev:
+    default: true
+    presets:
+      name_prefix: "[dev] "
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/dev
+    variables:
+      catalog: sutra_dev
+      # The lakehouse-dev slice.
+      editions: analects-legge,dao,dead
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/prod
+    variables:
+      catalog: sutra
