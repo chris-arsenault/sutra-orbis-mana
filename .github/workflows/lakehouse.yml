@@ -58,6 +58,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: '1.14.0'
@@ -81,7 +83,21 @@ jobs:
           terraform apply -input=false -auto-approve
           echo "DATABRICKS_WAREHOUSE_ID=$(terraform output -raw warehouse_id)" >> "$GITHUB_ENV"
 
+      # Alembic reads its version table on the warehouse, which starts it. Connect only when the push
+      # changes a revision; a manual dispatch always applies pending revisions.
+      - name: Detect migration changes
+        id: migrations
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+            || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- migrations/; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Migrate table schemas
+        if: steps.migrations.outputs.changed == 'true'
         run: |
           set -euo pipefail
           token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
