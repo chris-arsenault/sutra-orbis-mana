@@ -6,7 +6,7 @@ fails after the others are written.
 """
 
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import lake
@@ -52,7 +52,7 @@ def main():
     lake.ensure(session, args.catalog)
     folder = Path(volume(args.catalog, "bronze", "sources"))
     artifacts = {r.url: r.sha256 for r in session.table(f"{args.catalog}.bronze.artifacts").collect()}
-    parsed_at = datetime.now(timezone.utc)
+    parsed_at = datetime.now(UTC)
 
     batch, failed, keys = [], [], set()
     for edition in args.editions:

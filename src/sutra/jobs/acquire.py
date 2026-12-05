@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -72,7 +72,7 @@ def main():
         print(f"acquired {url}", flush=True)
 
     if acquired:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         rows = [{"url": u, "sha256": s, "bytes": n, "acquired_at": now, "job_run_id": args.job_run_id}
                 for u, s, n in acquired]
         lake.replace(session, args.catalog, "bronze.artifacts", rows, "url", [r["url"] for r in rows])

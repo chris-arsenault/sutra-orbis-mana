@@ -7,7 +7,7 @@ it on fixtures. A violated inventory or structural check raises ValueError and n
 import hashlib
 import json
 from dataclasses import asdict, dataclass
-from itertools import groupby
+from itertools import groupby, pairwise
 
 from .sources import EDITIONS, SOURCE_OF, SOURCES, alignment, code_digest, native_rows, windows
 from .spans import window_rows
@@ -56,7 +56,7 @@ def parse(edition_id, raw):
     window_rows_ = []
     for window_id, group in groupby(member_rows, key=lambda m: m["window_id"]):
         group = [by_id[m["unit_id"]] for m in group]
-        if any(b["pos"] != a["pos"] + 1 or b["section"] != a["section"] for a, b in zip(group, group[1:])):
+        if any(b["pos"] != a["pos"] + 1 or b["section"] != a["section"] for a, b in pairwise(group)):
             raise ValueError(f"{window_id}: window skips native units or crosses a section")
         text = "\n".join(u["text"] for u in group)
         window_rows_.append({"id": window_id, "text": text, "input_sha": sha256(text)})
