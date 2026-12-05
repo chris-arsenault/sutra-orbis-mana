@@ -74,13 +74,6 @@ resource "databricks_grant" "volume" {
   privileges = each.value.privileges
 }
 
-# The operator reads billed usage and list prices to measure what each job run cost.
-resource "databricks_grant" "operator_billing" {
-  schema     = "system.billing"
-  principal  = data.databricks_service_principal.runtime["operator"].application_id
-  privileges = ["USE_SCHEMA", "SELECT", "EXTERNAL_USE_SCHEMA"]
-}
-
 # The OpenRouter key for the embedding endpoint. The operator writes it; jobs and the endpoint read it.
 resource "databricks_secret_scope" "sutra" {
   name = "sutra"
