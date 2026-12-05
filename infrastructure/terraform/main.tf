@@ -194,8 +194,8 @@ resource "databricks_job" "experiment" {
   dynamic "parameter" {
     for_each = {
       module     = "segment"
-      slice      = "development"
-      snapshot   = "development-v1"
+      slice      = "lakehouse-dev"
+      snapshot   = "lakehouse-dev-v1"
       parameters = "{}"
       force      = "false"
       holdout    = "false"

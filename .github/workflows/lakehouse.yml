@@ -39,11 +39,7 @@ jobs:
           role-to-assume: arn:aws:iam::559098897826:role/ahara-sutra-orbis-mana-databricks
           aws-region: us-west-2
 
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-
-      - name: Apply project storage and MLflow
+      - name: Apply Databricks Job, storage and MLflow
         working-directory: infrastructure/terraform
         run: |
           set -euo pipefail
@@ -55,35 +51,3 @@ jobs:
           echo "::add-mask::$token"
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
-
-      - name: Prepare the default experiment dataset in Databricks
-        run: |
-          set -euo pipefail
-          python -m pip install 'databricks-sdk==0.172.0'
-          export SUTRA_JOB_ID=$(terraform -chdir=infrastructure/terraform output -json experiment | jq -er .job_id)
-          token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
-            --duration-seconds 1800 --query WebIdentityToken --output text)
-          echo "::add-mask::$token"
-          export DATABRICKS_OIDC_TOKEN="$token"
-          python - <<'PY'
-          import json
-          import os
-          from datetime import timedelta
-          from databricks.sdk import WorkspaceClient
-
-          jobs = WorkspaceClient().jobs
-          run = jobs.run_now(job_id=int(os.environ["SUTRA_JOB_ID"]), job_parameters={"module": "prepare"})
-          print(jobs.get_run(run.run_id).run_page_url, flush=True)
-          try:
-              finished = run.result(timeout=timedelta(minutes=24))
-          except Exception:
-              failed = jobs.get_run(run.run_id)
-              print(failed.state.state_message)
-              for task in failed.tasks or []:
-                  output = jobs.get_run_output(task.run_id)
-                  if output.error:
-                      print(output.error.splitlines()[0])
-              raise
-          output = jobs.get_run_output(finished.tasks[0].run_id)
-          print(json.loads(output.notebook_output.result))
-          PY

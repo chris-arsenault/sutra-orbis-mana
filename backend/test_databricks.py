@@ -41,7 +41,7 @@ class DatabricksTests(unittest.TestCase):
             main()
         connect.assert_not_called()
         client.jobs.run_now.assert_called_once_with(job_id=42, job_parameters={
-            "module": "segment", "slice": "development", "snapshot": "development-v1", "parameters": '{"seed": 2}',
+            "module": "segment", "slice": "lakehouse-dev", "snapshot": "lakehouse-dev-v1", "parameters": '{"seed": 2}',
             "force": "true", "holdout": "false",
         })
         client.jobs.get_run_output.assert_called_once_with(999)
