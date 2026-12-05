@@ -45,6 +45,14 @@ data "databricks_service_principal" "runtime" {
   display_name = each.value
 }
 
+# Workspace access lets each identity call workspace APIs (jobs, files, credential vending).
+# What it may read or change is still limited by the grants below and each object's permissions.
+resource "databricks_entitlements" "runtime" {
+  for_each             = local.principals
+  service_principal_id = data.databricks_service_principal.runtime[each.key].id
+  workspace_access     = true
+}
+
 resource "databricks_grant" "catalog" {
   for_each   = local.principals
   catalog    = databricks_catalog.sutra.name
