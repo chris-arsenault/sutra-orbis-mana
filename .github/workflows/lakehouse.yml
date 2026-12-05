@@ -76,20 +76,6 @@ jobs:
           export DATABRICKS_OIDC_TOKEN="$token"
           terraform apply -input=false -auto-approve
 
-      - name: Delete the silver tables of the windowed schema
-        run: |
-          set -euo pipefail
-          token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
-            --duration-seconds 300 --query WebIdentityToken --output text)
-          echo "::add-mask::$token"
-          export DATABRICKS_OIDC_TOKEN="$token"
-          for table in windows window_members editions units locators; do
-            if databricks tables exists "sutra.silver.$table" --output json | jq -e '.table_exists' >/dev/null; then
-              echo "deleting sutra.silver.$table"
-              databricks tables delete "sutra.silver.$table"
-            fi
-          done
-
       - name: Deploy job definitions
         run: |
           set -euo pipefail
