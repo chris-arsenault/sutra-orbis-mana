@@ -5,6 +5,8 @@ resources:
       description: Source artifacts to the silver tables and their enrichment. Each task skips unchanged inputs.
       performance_target: STANDARD
       max_concurrent_runs: 1
+      # Stops a stuck run from billing. The 3-edition test took 8 minutes; a full corpus run has not finished yet.
+      timeout_seconds: 10800
       queue:
         enabled: true
       tags:
