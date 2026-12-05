@@ -1,3 +1,5 @@
+# Data and identity of the Databricks application: storage, catalogs, schemas, volumes and grants.
+# Jobs, the MLflow experiment and the embedding endpoint belong to the bundle (databricks.yml).
 terraform {
   required_version = ">= 1.14"
 
@@ -35,18 +37,11 @@ provider "aws" {
 
 provider "databricks" {}
 
-variable "databricks_client_id" {
-  type = string
-}
-
-variable "backend_archive" {
-  type = string
-}
-
 locals {
-  account_id   = "559098897826"
-  bucket       = "ahara-sutra-orbis-mana-${local.account_id}"
-  catalog      = "sutra_orbis_mana"
+  account_id = "559098897826"
+  bucket     = "ahara-sutra-orbis-mana-${local.account_id}"
+  # Name of the storage credential and external location; kept from the first deployment.
+  storage_name = "sutra_orbis_mana"
   storage_role = "ahara-sutra-orbis-mana-unity-catalog"
   storage_arn  = "arn:aws:iam::${local.account_id}:role/${local.storage_role}"
 }
@@ -74,7 +69,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "lakehouse" {
 }
 
 resource "databricks_storage_credential" "lakehouse" {
-  name           = local.catalog
+  name           = local.storage_name
   isolation_mode = "ISOLATION_MODE_ISOLATED"
   # Databricks supplies the external ID before Terraform creates the IAM role.
   # The external location validates the completed trust and storage access.
@@ -138,7 +133,7 @@ resource "aws_iam_role_policy" "unity_catalog" {
 }
 
 resource "databricks_external_location" "lakehouse" {
-  name            = local.catalog
+  name            = local.storage_name
   url             = "s3://${aws_s3_bucket.lakehouse.id}"
   credential_name = databricks_storage_credential.lakehouse.name
   isolation_mode  = "ISOLATION_MODE_ISOLATED"
@@ -146,99 +141,25 @@ resource "databricks_external_location" "lakehouse" {
   depends_on = [aws_iam_role_policy.unity_catalog, aws_s3_bucket_public_access_block.lakehouse]
 }
 
-resource "databricks_catalog" "sutra" {
-  name           = local.catalog
-  storage_root   = "${trimsuffix(databricks_external_location.lakehouse.url, "/")}/managed"
-  isolation_mode = "ISOLATED"
-}
-
-resource "databricks_schema" "research" {
-  catalog_name = databricks_catalog.sutra.name
-  name         = "research"
-}
-
-resource "databricks_grant" "external_schema" {
-  schema     = databricks_schema.research.id
-  principal  = var.databricks_client_id
-  privileges = ["EXTERNAL_USE_SCHEMA"]
-}
-
-resource "databricks_grant" "external_location" {
-  external_location = databricks_external_location.lakehouse.id
-  principal         = var.databricks_client_id
-  privileges        = ["EXTERNAL_USE_LOCATION"]
-}
-
-resource "databricks_mlflow_experiment" "research" {
-  name = "/Shared/Sutra Orbis Mana"
-}
-
-resource "databricks_workspace_file" "backend" {
-  path   = "/Shared/sutra-orbis-mana/backend.zip"
-  source = var.backend_archive
-}
-
-resource "databricks_notebook" "experiment" {
-  path   = "/Shared/sutra-orbis-mana/experiment"
-  source = "${path.module}/../databricks/experiment.py"
-}
-
-resource "databricks_job" "experiment" {
-  name                = "Sutra Orbis Mana experiments"
-  max_concurrent_runs = 1
-
-  queue {
-    enabled = true
-  }
-
-  dynamic "parameter" {
-    for_each = {
-      module     = "segment"
-      slice      = "lakehouse-dev"
-      snapshot   = "lakehouse-dev-v1"
-      parameters = "{}"
-      force      = "false"
-      holdout    = "false"
-    }
-    content {
-      name    = parameter.key
-      default = parameter.value
-    }
-  }
-
-  environment {
-    environment_key = "research"
-    spec {
-      environment_version = "4"
-      dependencies = concat(
-        ["--extra-index-url https://download.pytorch.org/whl/cpu", "torch==2.15.0+cpu"],
-        [for line in split("\n", file("${path.module}/../../requirements.txt")) : line
-        if trimspace(line) != "" && !startswith(line, "#") && !startswith(line, "torch==")],
-        compact(split("\n", file("${path.module}/../../requirements-databricks.txt"))),
-      )
-    }
-  }
-
-  task {
-    task_key        = "experiment"
-    environment_key = "research"
-    notebook_task {
-      notebook_path = databricks_notebook.experiment.path
-      base_parameters = {
-        backend_archive = "/Workspace${databricks_workspace_file.backend.path}"
-        delta_uri       = trimsuffix(databricks_external_location.lakehouse.url, "/")
-        schema          = databricks_schema.research.id
-        experiment_id   = databricks_mlflow_experiment.research.id
-      }
-    }
+# The first deployment's catalog, schema and MLflow experiment hold earlier smoke-test runs.
+# Terraform stops managing them without deleting their data.
+removed {
+  from = databricks_catalog.sutra
+  lifecycle {
+    destroy = false
   }
 }
 
-output "experiment" {
-  value = {
-    experiment_id = databricks_mlflow_experiment.research.id
-    schema        = databricks_schema.research.id
-    delta_uri     = "${trimsuffix(databricks_external_location.lakehouse.url, "/")}/experiment-runs"
-    job_id        = databricks_job.experiment.id
+removed {
+  from = databricks_schema.research
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = databricks_mlflow_experiment.research
+  lifecycle {
+    destroy = false
   }
 }

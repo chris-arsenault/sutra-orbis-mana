@@ -1,14 +1,12 @@
 name: Lakehouse
 
+# Deploys the Databricks application's data, identity and job definitions. It never starts a job.
 on:
   push:
     branches: [main]
     paths:
       - .github/workflows/lakehouse.yml
-      - infrastructure/**
-      - backend/**
-      - requirements.txt
-      - requirements-databricks.txt
+      - infrastructure/lakehouse/**
   workflow_dispatch:
 
 permissions:
@@ -21,7 +19,6 @@ concurrency:
 env:
   DATABRICKS_HOST: https://dbc-26ad6f82-50f2.cloud.databricks.com
   DATABRICKS_CLIENT_ID: eadf073b-b9a6-4c35-a50b-2bb62b6bee0e
-  TF_VAR_databricks_client_id: eadf073b-b9a6-4c35-a50b-2bb62b6bee0e
   DATABRICKS_AUTH_TYPE: env-oidc
 
 jobs:
@@ -39,12 +36,10 @@ jobs:
           role-to-assume: arn:aws:iam::559098897826:role/ahara-sutra-orbis-mana-databricks
           aws-region: us-west-2
 
-      - name: Apply Databricks Job, storage and MLflow
-        working-directory: infrastructure/terraform
+      - name: Apply catalogs, volumes and grants
+        working-directory: infrastructure/lakehouse
         run: |
           set -euo pipefail
-          export TF_VAR_backend_archive="$RUNNER_TEMP/sutra-backend.zip"
-          git -C ../.. archive --format=zip --output="$TF_VAR_backend_archive" HEAD backend
           terraform init -input=false
           token=$(aws sts get-web-identity-token --audience databricks --signing-algorithm RS256 \
             --duration-seconds 300 --query WebIdentityToken --output text)
