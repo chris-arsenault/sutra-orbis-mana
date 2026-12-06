@@ -24,8 +24,8 @@ class Slice:
 SLICES = {
     s.name: s
     for s in (
-        Slice("smoke", "smoke", ("analects-legge", "bundahishn", "dao", "dead"),
-              "Four short editions of four traditions; exercises the experiment job, not a research sample."),
+        Slice("smoke", "smoke", ("analects-legge", "dao"),
+              "Two short English editions of two traditions; exercises the jobs, not a research sample."),
         Slice("dev", "dev", DEVELOPMENT, "The initial set's development works (sutra/initial.py)."),
         Slice("holdout", "holdout", HELD_OUT, "The initial set's held-out works, for evaluating fixed methods."),
     )

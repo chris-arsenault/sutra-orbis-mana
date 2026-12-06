@@ -16,7 +16,7 @@ from sutra.sources import EDITIONS
 from sutra.sources import windows as window_rule
 from sutra.spans import window_rows
 
-SMOKE = ("analects-legge", "bundahishn", "dao", "dead")
+SMOKE = ("analects-legge", "dao")
 
 
 def units(edition, texts, section="1"):
@@ -90,7 +90,7 @@ class ValidationTest(unittest.TestCase):
 
     def test_slice_edition_without_silver_rows(self):
         found = inputs()
-        del found.units["dead"]
+        del found.units["dao"]
         with self.assertRaises(ContractError):
             context(plan("smoke", "smoke", role="discovery"), found, FakeEmbedder())
 
