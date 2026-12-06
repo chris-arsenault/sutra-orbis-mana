@@ -170,6 +170,34 @@ class EntitiesAndActorsTests(unittest.TestCase):
         self.assertEqual(c2a[("mark", 1)], c2a[("matt", 9)])
         self.assertNotEqual(c2a[("mark", 1)], c2a[("mark", 2)])
 
+    def test_extract_concepts_and_compare_structured_surfaces_nominal_overlap(self):
+        s_left = sentence(
+            ("safe", "safe", "ADJ", 2, "amod"),
+            ("refuge", "refuge", "NOUN", 0, "root"),
+            ("from", "from", "ADP", 4, "case"),
+            ("pain", "pain", "NOUN", 2, "nmod"),
+            ("man", "man", "NOUN", 2, "nmod"),
+        )
+        s_right = sentence(
+            ("quiet", "quiet", "ADJ", 2, "amod"),
+            ("refuge", "refuge", "NOUN", 0, "root"),
+            ("without", "without", "ADP", 4, "case"),
+            ("pain", "pain", "NOUN", 2, "nmod"),
+        )
+        c_left = actors.extract_concepts([s_left])
+        c_right = actors.extract_concepts([s_right])
+        self.assertNotIn("man", dict(c_left))
+        self.assertIn("refuge", dict(c_left))
+        cmp = actors.compare_structured(
+            {"label": "L", "discourse_mode": "aphorism", "top_verbs": [], "top_states": [("free", 1)],
+             "top_concepts": c_left, "top_actors": [], "top_mechanisms": []},
+            {"label": "R", "discourse_mode": "exposition", "top_verbs": [], "top_states": [],
+             "top_concepts": c_right, "top_actors": [], "top_mechanisms": []},
+        )
+        self.assertEqual(cmp["shared_concepts"], ["pain", "refuge"])
+        self.assertEqual(cmp["left_only_concepts"], ["safe"])
+        self.assertEqual(cmp["right_only_concepts"], ["quiet"])
+
 
 if __name__ == "__main__":
     unittest.main()

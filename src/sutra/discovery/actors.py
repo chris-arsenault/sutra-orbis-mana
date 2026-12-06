@@ -36,6 +36,31 @@ def core_name(name: str) -> str:
     return " ".join(toks)
 
 
+_CONCEPT_STOP = frozenset({
+    "man", "men", "woman", "people", "person", "thing", "things", "time", "times", "day", "days",
+    "year", "years", "month", "way", "ways", "place", "part", "side", "end", "hand", "face",
+    "word", "words", "name", "names", "son", "sons", "daughter", "father", "mother", "brother",
+    "one", "other", "same", "such", "own", "many", "much", "more", "most", "great", "good",
+    "little", "long", "old", "new", "whole", "first", "second", "third", "fourth", "fifth",
+    "sixth", "seventh", "last", "next", "certain", "like", "kind", "sort", "manner", "number",
+    "rest", "line", "page", "verse", "chapter", "book", "account", "say", "said", "make", "made",
+})
+
+
+def extract_concepts(sentences: list[list[dict[str, Any]]]) -> list[tuple[str, int]]:
+    """Extract salient nominal and adjectival concept lemmas from UD parses."""
+    counts: Counter[str] = Counter()
+    for words in sentences:
+        for w in words:
+            if w.get("upos") not in ("NOUN", "ADJ"):
+                continue
+            lemma = (w.get("lemma") or w.get("text") or "").lower().strip()
+            if len(lemma) < 3 or not lemma.isalpha() or lemma in _CONCEPT_STOP:
+                continue
+            counts[lemma] += 1
+    return counts.most_common(20)
+
+
 def _subtree_text(root_id: int, by_id: dict[int, dict[str, Any]], children: dict[int, list[dict[str, Any]]]) -> str:
     stack, ids = [root_id], set()
     while stack:
@@ -273,6 +298,8 @@ def span_signature(label: str, units: list[dict[str, Any]], parsed: dict[str, An
         if a["mentions"] >= 2
     ]
 
+    top_concepts = list(parsed.get("concepts") or [])[:15]
+
     return {
         "label": label,
         "discourse_mode": mode,
@@ -282,16 +309,19 @@ def span_signature(label: str, units: list[dict[str, Any]], parsed: dict[str, An
         "top_actors": top_actors,
         "top_verbs": verb_counts.most_common(12),
         "top_states": state_counts.most_common(8),
+        "top_concepts": top_concepts,
         "top_mechanisms": [f"{v} {p} {t}" for (v, p, t), _ in mechanisms.most_common(10)],
     }
 
 
 def compare_structured(left_sig: dict[str, Any], right_sig: dict[str, Any]) -> dict[str, Any]:
-    """Compare two structured span signatures to surface shared actions and concrete divergences."""
+    """Compare two structured span signatures to surface shared actions, concepts, and divergences."""
     lv = {v for v, _ in left_sig["top_verbs"]}
     rv = {v for v, _ in right_sig["top_verbs"]}
     ls = {s for s, _ in left_sig["top_states"]}
     rs = {s for s, _ in right_sig["top_states"]}
+    lc = {c for c, _ in left_sig.get("top_concepts", ())}
+    rc = {c for c, _ in right_sig.get("top_concepts", ())}
     return {
         "left": left_sig["label"],
         "right": right_sig["label"],
@@ -299,7 +329,12 @@ def compare_structured(left_sig: dict[str, Any], right_sig: dict[str, Any]) -> d
         "shared_action_verbs": sorted(lv & rv),
         "left_only_verbs": sorted(lv - rv),
         "right_only_verbs": sorted(rv - lv),
+        "shared_concepts": sorted(lc & rc),
+        "left_only_concepts": sorted(lc - rc),
+        "right_only_concepts": sorted(rc - lc),
         "shared_states": sorted(ls & rs),
+        "left_states": [s for s, _ in left_sig["top_states"][:6]],
+        "right_states": [s for s, _ in right_sig["top_states"][:6]],
         "left_actors": left_sig["top_actors"],
         "right_actors": right_sig["top_actors"],
         "left_mechanisms": left_sig["top_mechanisms"],
