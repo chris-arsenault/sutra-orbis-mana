@@ -1,7 +1,7 @@
 """Computed compositions, alignments and participants as the application serves them.
 
 The served rows are those of the runs the discovery stages last materialized; experiment runs
-stay in the research tables and are read through the harness.
+are recorded by the Databricks experiment job in the research tables.
 """
 
 import json

@@ -1,9 +1,9 @@
 """Named edition sets that experiments run on.
 
-A slice's role says what its results may be used for. Smoke slices exercise the harness and
-support no research claim. Development slices are where methods are built and tuned. Holdout
-slices are for the final evaluation of a method fixed on development slices; the harness runs
-them only when asked explicitly, so tuning cannot reach them by accident.
+A slice's role says what its results may be used for. Smoke slices exercise the experiment job
+and support no research claim. Development slices are where methods are built and tuned. Holdout
+slices are for the final evaluation of a method fixed on development slices; the experiment and
+evaluate jobs run them only with `holdout`, so tuning cannot reach them by accident.
 """
 
 from dataclasses import dataclass
@@ -25,9 +25,7 @@ SLICES = {
     s.name: s
     for s in (
         Slice("smoke", "smoke", ("analects-legge", "bundahishn", "dao", "dead"),
-              "The editions embedded in the active space; exercises the harness, not a research sample."),
-        Slice("lakehouse-dev", "smoke", ("analects-legge", "dao", "dead"),
-              "Public-domain editions with existing vectors for verifying the lakehouse input path."),
+              "Four short editions of four traditions; exercises the experiment job, not a research sample."),
     )
 }
 

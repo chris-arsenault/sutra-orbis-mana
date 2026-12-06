@@ -11,7 +11,6 @@ import numpy as np
 
 from ..discovery import recipe
 from ..discovery.narrative import Model, cloze_ranks, protagonists
-from . import common
 
 EXPERIMENT = "REP-05"
 PARAMS = {"narrative": recipe.NARRATIVE, "held_out": 0.2, "seed": 0}
@@ -25,7 +24,7 @@ def run(ctx):
         units = ctx.units(edition)
         texted[edition] = [u["id"] for u in units if u["text"].strip()]
         documents += recipe.documents(events[edition], {u["id"]: u["section"] for u in units}, params["document"])
-    held = set(ctx.rng.choice(len(documents), int(round(ctx.params["held_out"] * len(documents))), replace=False)) \
+    held = set(ctx.rng.choice(len(documents), round(ctx.params["held_out"] * len(documents)), replace=False)) \
         if documents else set()
     counting = [d for n, d in enumerate(documents) if n not in held]
     testing = [d for n, d in enumerate(documents) if n in held]

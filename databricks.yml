@@ -30,8 +30,10 @@ permissions:
   # The operator identity starts runs from the researcher's terminal.
   - service_principal_name: 85c53a8b-e135-4885-a50f-c7da2b5bdbaa
     level: CAN_RUN
-  # The jobs identity reads the deployed wheel.
+  # The jobs and evaluation identities read the deployed wheel.
   - service_principal_name: a529d872-d589-47d5-828f-0f5f69e3e630
+    level: CAN_VIEW
+  - service_principal_name: 7e99b12f-9e46-465f-bfcd-17f4988b2c3d
     level: CAN_VIEW
 
 # One environment. Files deploy to the deployer's own workspace folder.

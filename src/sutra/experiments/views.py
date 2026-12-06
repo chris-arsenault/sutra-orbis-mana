@@ -7,7 +7,7 @@ keeps all scores; metrics report how far the views agree on ranking."""
 
 import numpy as np
 
-from ..discovery import recipe, signals, boundaries, views
+from ..discovery import boundaries, recipe, signals, views
 from . import common
 
 EXPERIMENT = "REP-01"

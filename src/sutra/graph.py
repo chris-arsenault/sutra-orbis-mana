@@ -12,10 +12,8 @@ from collections import defaultdict
 import numpy as np
 
 from .compositions import label as composition_label
+from .neighbors import NEIGHBORS, Space, update
 
-NEIGHBORS = 3
-# float32 cosines of unit vectors err by well under 1e-5; candidates this close to the k-th are rescored exactly.
-MARGIN = 1e-5
 EVIDENCE = "Edition-text cosine across different traditions and works. Multipart units use a length-weighted mean."
 
 
@@ -87,45 +85,10 @@ def candidates(db, index, kind):
     return [tuple(r) for r in rows if r[1] in index.editions and r[0] in index.vectors]
 
 
-class Space:
-    """Item vectors with tradition and work codes for eligibility masks."""
-
-    def __init__(self, index, items):
-        self.ids = [i[0] for i in items]
-        self.position = {key: n for n, key in enumerate(self.ids)}
-        self.edition = {i[0]: i[1] for i in items}
-        self.matrix = np.stack([index.vectors[i[0]] for i in items]) if items else np.zeros((0, 768), "<f4")
-        _, self.works = np.unique([i[2] for i in items], return_inverse=True)
-        _, self.traditions = np.unique([i[3] for i in items], return_inverse=True)
-
-    def best(self, queries, targets):
-        """Top neighbors of each query among targets of another tradition and another work.
-
-        float32 products differ in the last bits with the shape of the target matrix, so the
-        float32 pass only gathers candidates within MARGIN of the k-th score. Those are rescored in
-        float64 and ranked by (score, target id), so a partial recomputation selects and scores the
-        same neighbors as a full one."""
-        queries, targets = np.asarray(queries, int), np.asarray(targets, int)
-        result = {}
-        if not len(targets):
-            return {int(q): [] for q in queries}
-        target_matrix = self.matrix[targets].T
-        k = min(NEIGHBORS, len(targets))
-        for start in range(0, len(queries), 256):
-            block = queries[start : start + 256]
-            scores = self.matrix[block] @ target_matrix
-            scores[
-                (self.traditions[block, None] == self.traditions[targets])
-                | (self.works[block, None] == self.works[targets])
-            ] = -np.inf
-            top = np.argpartition(-scores, k - 1, axis=1)[:, :k]
-            kth = scores[np.arange(len(block))[:, None], top].min(axis=1)
-            for row, q in enumerate(block):
-                pool = np.flatnonzero(np.isfinite(scores[row]) & (scores[row] >= kth[row] - MARGIN))
-                exact = self.matrix[targets[pool]].astype(np.float64) @ self.matrix[q].astype(np.float64)
-                chosen = sorted(range(len(pool)), key=lambda t: (-exact[t], self.ids[targets[pool[t]]]))[:k]
-                result[int(q)] = [(self.ids[targets[pool[t]]], round(float(exact[t]), 9)) for t in chosen]
-        return result
+def space_of(index, items):
+    """The indexed vectors of (id, edition, work, tradition) items as a neighbor search space."""
+    matrix = np.stack([index.vectors[i[0]] for i in items]) if items else np.zeros((0, 768), "<f4")
+    return Space([i[0] for i in items], [i[1] for i in items], [i[2] for i in items], [i[3] for i in items], matrix)
 
 
 def neighbor_edges(space, picks, method):
@@ -136,42 +99,15 @@ def neighbor_edges(space, picks, method):
     return edges
 
 
-def merge(old, new):
-    """Combine two ranked neighbor lists under the same ordering as Space.best."""
-    return sorted({t: s for t, s in old + new}.items(), key=lambda h: (-h[1], h[0]))[:NEIGHBORS]
-
-
 def update_neighbors(db, index, kind, changed, previous):
     """Neighbor edges for one entity kind.
 
     `previous` maps query id to its stored (target, score) list, or is None for a full build.
     `changed` names editions whose indexed vectors changed since `previous` was computed.
     Returns (edges for every current query, statistics)."""
-    space = Space(index, candidates(db, index, kind))
-    everything = np.arange(len(space.ids))
-    if previous is None:
-        picks = space.best(everything, everything)
-        return neighbor_edges(space, picks, index.space), {"recomputed": len(picks), "merged": 0}
-    moved = [n for n, key in enumerate(space.ids) if space.edition[key] in changed]
-    recompute, merged = set(moved), []
-    for n, key in enumerate(space.ids):
-        if n in recompute:
-            continue
-        hits = previous.get(key)
-        # A query is recomputed when it is new or one of its neighbors changed or disappeared.
-        if hits is None or any(t not in space.position or space.edition[t] in changed for t, _ in hits):
-            recompute.add(n)
-        else:
-            merged.append(n)
-    picks = space.best(sorted(recompute), everything)
-    if moved and merged:
-        fresh = space.best(merged, moved)
-        for q in merged:
-            picks[q] = merge(previous[space.ids[q]], fresh[q])
-    else:
-        for q in merged:
-            picks[q] = previous[space.ids[q]]
-    return neighbor_edges(space, picks, index.space), {"recomputed": len(recompute), "merged": len(merged)}
+    space = space_of(index, candidates(db, index, kind))
+    picks, stats = update(space, changed, previous, NEIGHBORS)
+    return neighbor_edges(space, picks, index.space), stats
 
 
 def neighborhood(db, key, offset=0):

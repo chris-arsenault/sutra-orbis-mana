@@ -21,13 +21,19 @@ methods = ["scipy==1.18.1"]
 linguistics = ["torch==2.15.0", "stanza==1.15.1", "transformers==5.26.0", "peft==0.22.0"]
 # Schema migrations of the managed tables (migrations/), run by the Lakehouse deploy.
 migrate = ["alembic==1.20.1", "databricks-sqlalchemy==2.0.10", "databricks-sdk==0.172.0"]
-# The local research database's lakehouse export, replaced by the experiment job.
-legacy = ["databricks-sdk==0.172.0", "deltalake==1.7.0", "pyarrow==26.0.1"]
+# The researcher's terminal tools (tools/): table reads through Unity Catalog credential vending.
+tools = ["databricks-sdk==0.172.0", "duckdb==2.0.1"]
 
 # Tasks of the Databricks jobs, run by python_wheel_task.
 [project.scripts]
 sutra-acquire = "sutra.jobs.acquire:main"
 sutra-parse = "sutra.jobs.parse:main"
+sutra-embed = "sutra.jobs.embed:main"
+sutra-load-translations = "sutra.jobs.load_translations:main"
+sutra-linguistics = "sutra.jobs.linguistics:main"
+sutra-neighbors = "sutra.jobs.neighbors:main"
+sutra-experiment = "sutra.jobs.experiment:main"
+sutra-evaluate = "sutra.jobs.evaluate:main"
 
 [tool.alembic]
 script_location = "%(here)s/migrations"

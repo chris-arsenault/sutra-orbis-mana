@@ -6,7 +6,7 @@ Sutra Orbis Mana keeps its data in Unity Catalog managed Delta tables and tracks
 
 | Side | What runs | When it bills |
 | --- | --- | --- |
-| Write | Serverless Lakeflow Jobs in standard performance mode; OpenRouter embedding calls through AI Gateway; predictive optimization after writes | Only during a batch the researcher starts. Each batch's cost is projected from the dev slice and measured from `system.billing.usage` |
+| Write | Serverless Lakeflow Jobs in standard performance mode; OpenRouter embedding calls from those jobs; predictive optimization after writes | Only during a batch the researcher starts. Each batch's cost is projected from the dev slice and measured from `system.billing.usage` |
 | Read | CloudFront, S3 and the reader Lambda | Per request in AWS. No Databricks charge and nothing billed while idle |
 | Storage | S3 | A few GB, under $1/month |
 
@@ -16,7 +16,7 @@ Prices: AWS Premium, US West (Oregon), from Databricks' pricing data on 2026-12-
 
 | Work | Basis | Estimate |
 | --- | --- | --- |
-| Embed the corpus with Qwen3-Embedding-8B | ~35M tokens at OpenRouter's $0.01/M, through an AI Gateway external-model endpoint, which Databricks does not bill | About $0.35, plus cents of gateway usage logging |
+| Embed the corpus with Qwen3-Embedding-8B | ~35M tokens at OpenRouter's $0.01/M, called from the job | About $0.35, plus the job's compute |
 | Translate non-English text | Claude in Claude Code on the researcher's subscription. Upper bound if every non-English edition is translated: ~31M input and ~12M output tokens | No per-token charge; limited by subscription usage |
 | Stanza parses | ~13M English and translated words at an assumed 100–400 words/s per core, 9–37 core-hours | Roughly $1–7 |
 | Neighbors | ~1.5 × 10^15 FLOPs, about 14 core-hours | Roughly $1–3 |
@@ -38,12 +38,12 @@ Reads pay Lambda duration, S3 GET requests and cross-region transfer. The Ahara 
 | --- | --- | --- |
 | Data and governance | Unity Catalog managed Delta tables and volumes in the project bucket | Every dataset, grants, lineage of the jobs that write it |
 | Corpus build | Lakeflow Job `corpus`: serverless, standard performance mode, Python tasks | Source files to published tables; enrichment computed once per input hash |
-| Embeddings | AI Gateway external-model endpoint for Qwen3-Embedding-8B (OpenRouter, OpenAI-compatible custom provider), called with `ai_query` from jobs | Vectors, usage records, rate limits |
+| Embeddings | Qwen3-Embedding-8B on OpenRouter, called from the jobs with the key in the `sutra` secret scope | Vectors with their tokens and cost, paid once per text |
 | Translations | Claude Code sessions on the researcher's subscription; files loaded by the `corpus` job | Machine translations with their provenance |
 | Research | Lakeflow Jobs `experiment` and `evaluate`, managed MLflow | Method runs, metrics, artifacts and input table versions |
 | Reader | Ahara `website` (S3 + CloudFront) and `alb-api` (Lambda behind the shared ALB with Cognito) | React views; API over the managed tables through DuckDB and credential vending |
-| Cost control | Standard performance mode, `max_usd` check before embedding calls, usage policy tag, account budget alert | Predictable batch spend |
-| Delivery | Terraform (data, identity, reader infrastructure) and a Declarative Automation Bundle (jobs, MLflow experiment, endpoint gateway configuration), GitHub Actions | CI tests and deploys and never starts a workload |
+| Cost control | Standard performance mode, `max_usd` and daily limit before embedding calls, job timeouts, account budget alert | Predictable batch spend |
+| Delivery | Terraform (data, identity, reader infrastructure), Alembic migrations (table schemas) and a Declarative Automation Bundle (jobs, MLflow experiment), GitHub Actions | CI tests and deploys and never starts a workload |
 
 ## Catalog
 
@@ -53,9 +53,9 @@ One catalog, `sutra`, with managed storage in the project bucket. A research pro
 | --- | --- | --- |
 | `bronze` | Volume `sources`: upstream files named by SHA-256. `artifacts`: the snapshot SHA-256 of each URL, which unpinned editions parse | `corpus` |
 | `silver` | `editions` (with rights and artifact SHA), `units`, `locators` | `corpus` |
-| `enrichment` | `embeddings` (model, input_sha, vector), `translations` (translator, input_sha, text, batch), `parses` (parser version, input_sha, mentions, chains, events). Volume `translation_inbox`: translation batch files awaiting load | `corpus`, inserting only missing keys; the researcher's sessions upload to the inbox |
-| `gold` | `neighbors` (top k across traditions per unit per model; k is the reader's candidate depth, chosen in M5), `witness_alignments`, released discovery views | `corpus`, releases |
-| `research` | `slices`, method outputs keyed by `mlflow_run_id`, `releases` | `experiment`; `releases` by the researcher |
+| `enrichment` | `embeddings` (model, input_sha, vector, parts, tokens, usd), `translations` (input_sha, unit, translator, instructions, text, batch), `parses` (one row per edition and text layer: parser, texts_sha, chains, mentions and events as JSON). Volume `translation_inbox`: translation batch files awaiting load | `corpus` and `experiment` (embeddings only), inserting only missing keys; the researcher's sessions upload to the inbox |
+| `gold` | `neighbors` (top 3 across traditions and works per embedded unit per model; the reader's candidate depth is chosen in M5), `witness_alignments`, released discovery views | `corpus`, releases |
+| `research` | Method outputs keyed by `mlflow_run_id` (`compositions`, `composition_members`, `containment`, `alignments`, `alignment_pairs`, `candidates`, `chains`, `mentions`, `events`, `event_slots`, `event_pairs`, `schemas`, `analyses`), `releases` | `experiment`; `releases` by the researcher |
 | `evaluation` | `judgments` | Researcher; read by `evaluate` |
 
 The source registry in code owns edition identity, reference numbering and rights. Each edition keeps its native locators and order. Witness alignment pairs only editions whose reference systems correspond. Rows carry their artifact SHA, so every passage traces to the exact upstream bytes.
@@ -68,24 +68,26 @@ The Lakeflow Job `corpus` runs on demand. Parameters choose the editions; empty 
 
 1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash. 336 of the 503 editions have no pinned checksum; their URL's first download is recorded in `bronze.artifacts` and stays the snapshot until a run sets `refresh`.
 2. `parse`: run each source module over its artifact and replace that edition's rows in `silver` (`replaceWhere` by edition). Inventory checks fail the task on a violation: counts, unique native references, alignment endpoints. Rebuild `witness_alignments` for affected witness groups.
-3. `embed`: compute the tokens and cost of the input hashes that have no embedding, and stop if that exceeds `max_usd`. Then `MERGE` them with `ai_query`. Each input is paid for once.
-4. `load_translations`: validate the batch files in `translation_inbox` and `MERGE` them into `enrichment.translations`. Each row must match a current unit's input hash and must not already have a translation from that translator. Loaded files move to `translation_inbox/loaded/`.
-5. `linguistics`: Stanza parses for English and translated text whose hash has no parse at the current parser version, ported to aligned originals.
-6. `neighbors`: exact top-k cosine neighbors across traditions, by NumPy block products, for editions whose vectors changed.
+3. `embed`: estimate the tokens and cost of the passage texts in the model's languages that have no vector. With the job parameter `max_usd` at 0, the default, report the estimate and embed nothing. Otherwise stop before any request if the estimate exceeds `max_usd` or the daily limit, then embed and `MERGE` the vectors. Each text is paid for once.
+4. `neighbors`: exact top-3 cosine neighbors across traditions and works, by NumPy block products, recomputed only for queries whose edition's vectors or stored neighbors changed. Corpus-wide, whatever the run's editions.
+5. `load_translations`: validate the batch files in `translation_inbox` and `MERGE` them into `enrichment.translations`. A batch loads whole or not at all: each row must match a current unit's input hash, and a passage already translated by that translator is skipped when identical and rejected when different. Loaded files move to `translation_inbox/loaded/`; a rejected file stays and fails the task after the others load.
+6. `linguistics`: Stanza participants and events for English editions, and for other editions through their Claude translation once every passage has one. Chains join across an edition's blocks, so the edition is the unit of reuse: an edition is reparsed when its texts or the parser (Stanza versions, settings, extraction code) change. Each parse passes the recording contract's participant and event checks before it is written. Porting to aligned originals belongs to the experiments.
 
-A rerun costs nothing for unchanged editions and hashes, apart from job startup.
+A rerun costs nothing for unchanged editions and texts, apart from job startup. The job stops after 3 hours; a full-corpus linguistics pass needs a longer limit, set when its scope is chosen.
 
 ### Models
 
-Qwen3-Embedding-8B at 1024 dimensions is the embedding model. It is served by an AI Gateway external-model endpoint whose OpenAI-compatible custom provider is OpenRouter. The API key is in a Databricks secret scope. Databricks does not bill the endpoint; OpenRouter bills per token. The gateway records usage in `system.ai_gateway.usage` and limits tokens per minute. Only the `corpus` job calls it.
+Qwen3-Embedding-8B at 1024 dimensions is the embedding model. The jobs call OpenRouter directly with the API key from the `sutra` secret scope, restricting each request to zero-data-retention hosts (DeepInfra, Nebius) and passing the dimensions. OpenRouter bills per token; Databricks bills only the job's compute. Every vector records its tokens and dollars, so spend is a sum over `enrichment.embeddings`. The `corpus` job's `embed` task and the `experiment` job embed, both under a `max_usd` and the daily limit in `src/sutra/embedding.py`.
+
+An AI Gateway external-model endpoint was the first design. Its documentation does not establish that OpenRouter's per-request provider restriction or the `dimensions` parameter reach a custom provider, and its usage tracking is a paid feature that duplicates the per-vector cost records.
 
 ### Translations
 
 Claude translates in Claude Code sessions on the researcher's subscription. A session:
 
-1. Reads the passages that still need translation for the chosen editions. It queries `silver` and `enrichment.translations` with DuckDB through credential vending, which costs nothing.
-2. Translates them with the shared translation instructions in `src/sutra/translation.md`. One passage becomes one translation, and every rendering stays tied to its source passage.
-3. Writes a batch file of rows (`input_sha`, `unit_id`, `text`, translator, instructions version, date) and uploads it to `translation_inbox` through the Files API, which also costs nothing.
+1. Lists the passages that still need a translation by its translator: `tools/translations.py pending EDITIONS --translator T`. The tool queries `silver` and `enrichment.translations` with DuckDB through credential vending, which costs nothing.
+2. Translates them with the instructions in `src/sutra/translation.md`. One passage becomes one translation, and every rendering stays tied to its source passage by `input_sha`.
+3. Writes a JSON Lines batch (`unit_id`, `input_sha`, `text`, `translator`, `instructions`, `translated_on`) and uploads it with `tools/translations.py upload FILE`, through the Files API, which also costs nothing.
 
 The next `corpus` run loads the batch, so translations reach the tables through the same batch write as everything else. The translator field records the Claude model and session date. The reader labels every translation as machine-generated.
 
@@ -93,9 +95,11 @@ Translation scope follows the research. Translate the editions that a slice or a
 
 ### Research
 
-The `experiment` job runs one module of the method library on one slice with JSON parameter overrides. It reads `silver`, `enrichment` and `gold` at their current Delta versions and logs each table and version as an MLflow dataset input (`mlflow.data.load_delta`). Parameters, metrics and artifacts go to the MLflow experiment, and tabular outputs to `research` tables under the MLflow run ID. A fingerprint tag (code version, parameters, slice, input versions) lets an identical finished run be reused unless `force` is set. Slices are rows of `research.slices` with the role `smoke`, `dev` or `holdout`. A holdout slice runs only when `holdout` is set.
+The `experiment` job runs one module of `src/sutra/experiments/` on one slice with JSON parameter overrides (`src/sutra/research_run.py`, `src/sutra/jobs/research.py`). It reads the slice's rows of `silver`, `enrichment.parses`, `enrichment.translations` and `gold.witness_alignments` at pinned Delta versions and logs each table and version as an MLflow dataset input (`mlflow.data.load_delta`). Unit vectors come from `enrichment.embeddings`. Mechanical windows are computed from units under each source's rule, and a window's vector is the mean of its units' vectors. Parameters, metrics and artifacts go to the MLflow experiment `sutra`, and tabular outputs to `research` tables under the MLflow run ID. A fingerprint tag lets an identical finished run be reused unless `force` is set. Slices are named in `src/sutra/slices.py` with the role `smoke`, `dev` or `holdout`; a holdout slice runs only when `holdout` is set.
 
-The `evaluate` job scores a discovery run against `evaluation.judgments` and logs to a linked MLflow run. It runs as a separate service principal. Only that principal and the researcher can read `evaluation`.
+The `evaluate` job scores a discovery run, named by its MLflow run ID, against `evaluation.judgments` and records its own MLflow run. It runs as the `sutra-evaluation` service principal. Only that principal and the researcher can read `evaluation`. The researcher records judgments by writing `evaluation.judgments` or through the evaluation module's `judgments` parameter.
+
+Machine translation in experiments is the Claude translations already loaded: an experiment that compares threads from a translation (COMP-04) reads the translation-layer parse and fails before the run without one.
 
 `research.releases` names the run served for each discovery product. The `gold` discovery views select that run's rows.
 
@@ -103,15 +107,15 @@ The MLflow UI in the workspace is the research view of runs and metrics.
 
 The `experiment` and `evaluate` jobs replace the local experiment harness and keep every protection it gives, so a long run never ends with nothing to show:
 
-- **Validation before compute**: an unknown module, slice or parameter, a holdout slice without `holdout`, or a slice edition whose inputs are not built fails before any work.
-- **Reuse**: the fingerprint covers the module's code and the library modules it reaches, the parameters, the input table versions for the slice's editions and the embedding space; evaluation also covers the judgments. An identical finished run is returned instead of rerun unless `force` is set.
+- **Validation before compute**: an unknown module, slice or parameter, a model other than Qwen3-Embedding-8B at 1024 dimensions, a module of the other job's role, a holdout slice without `holdout`, or a slice edition without silver rows fails before any table is read or before the MLflow run starts.
+- **Reuse**: the fingerprint covers the module's code and the library modules it reaches, the parameters, the slice, the model and a content digest of each slice edition's units, parse, translations and witness alignments, so a write to another edition does not prevent reuse; evaluation also covers the judgments. An identical finished run is reused instead of rerun unless `force` is set.
 - **Slice limits**: a module reads and records only the slice's editions.
 - **Output contract**: the recorder checks every output before it is written: compositions in source order with evidence for skipped text, strict acyclic containment, order-preserving alignments, ranked candidates with their scores, participant mentions and events that are exact character ranges of the unit text, counted narrative slots, and judgments with subject, verdict, rationale, evidence and source.
-- **Durable results**: outputs are written once, atomically, under the MLflow run ID, so runs coexist and compare. A failed run keeps its error, metrics so far and spend in MLflow and writes no partial outputs.
-- **Spend**: an experiment that embeds missing inputs needs a `max_usd` and stops before exceeding it; every call's tokens and cost are recorded.
-- **Evaluation isolation**: only `evaluate`, running as `sutra-evaluation`, reads or records judgments.
+- **Durable results**: outputs are appended under the MLflow run ID only after the method returns, so runs coexist and compare, and the run ends FINISHED only after every table is written. A failure deletes the run's rows from the tables already written, keeps the error, metrics so far and spend in MLflow, and ends the run FAILED.
+- **Spend**: an experiment that embeds texts without a vector needs a `max_usd` and stops before exceeding it or the daily limit; every vector records its tokens and cost.
+- **Evaluation isolation**: only `evaluate`, running as `sutra-evaluation`, reads or records judgments; the jobs identity has no access to `evaluation`.
 
-The local harness, pipeline and server are deleted in the change whose Databricks replacement provides the same protections.
+The local harness is deleted. The local pipeline and server stay until the reader replaces them.
 
 ## Read side
 
@@ -133,7 +137,7 @@ The reader reads each table's latest version. Writes happen only in batches the 
 | Principal | Access |
 | --- | --- |
 | `sutra-deployer` (GitHub Actions, OIDC federation) | Deploys and owns bundle resources |
-| `sutra-jobs` (runs `corpus`, `experiment`) | Writes `bronze`, `silver`, `enrichment`, `gold` and `research`; queries model endpoints; no access to `evaluation` |
+| `sutra-jobs` (runs `corpus`, `experiment`) | Writes rows in `bronze`, `silver`, `enrichment`, `gold` and `research`; reads the OpenRouter key from the `sutra` secret scope; no access to `evaluation` |
 | `sutra-evaluation` (runs `evaluate`) | Reads `research`; reads and writes `evaluation` |
 | `sutra-reader` (reader Lambda, AWS outbound federation) | `EXTERNAL USE SCHEMA` and `SELECT` on `silver`, `enrichment` and `gold`; `READ VOLUME` on `sources` |
 | `sutra-operator` (the researcher's terminal, OAuth M2M secret in SSM `/ahara/sutra-orbis-mana/databricks/operator/`) | `EXTERNAL USE SCHEMA` and `SELECT` on `bronze`, `silver`, `enrichment`, `gold` and `research`; reads and writes the `sources` and `translation_inbox` volumes; writes the `sutra` secret scope; `CAN_MANAGE_RUN` on the jobs. No table writes and no compute of its own |
@@ -154,7 +158,7 @@ Terraform in `infrastructure/terraform`, applied by the shared Ahara CI, owns th
 
 The Ahara hub (`ahara-infra`, `databricks-account`) owns account-level resources: the deployer and its GitHub federation, the jobs, evaluation, reader and operator service principals, the reader's federation policy, the operator's secret, and the deployer's right to run jobs as the jobs and evaluation principals. External data access is enabled on the metastore there. A budget emails the account owner when the workspace's list-price spending passes $50 in a month; Databricks cannot stop compute at a budget, so each job also has a timeout. A serverless budget policy was refused to the hub deployer (`missing CreateBudgetPolicyPermission`); jobs carry a `project` tag instead. Data containers stay out of the bundle, so `bundle destroy` cannot drop data.
 
-A Declarative Automation Bundle at the repository root owns the three jobs, the MLflow experiment and the embedding endpoint with its AI Gateway configuration. It builds one Python wheel from the domain library, and the reader Lambda packages the same library. It has one target, deployed to the deployer's own workspace folder.
+A Declarative Automation Bundle at the repository root owns the three jobs and the MLflow experiment. It builds one Python wheel from the domain library, and the reader Lambda packages the same library. It has one target, deployed to the deployer's own workspace folder.
 
 GitHub Actions runs unit tests, `databricks bundle validate` and the frontend build on every push. On `main` it applies Terraform, runs `alembic upgrade head` when the migrations changed and runs `databricks bundle deploy`. Deployment creates definitions only. The researcher starts batch jobs.
 
@@ -164,9 +168,11 @@ GitHub Actions runs unit tests, `databricks bundle validate` and the frontend bu
 | --- | --- |
 | `src/sutra/sources/`, `src/sutra/parsers/` | Source registry and parsers: artifact bytes to rows |
 | `src/sutra/methods/`, `src/sutra/discovery/`, `src/sutra/experiments/` | Comparison and discovery methods as pure functions; experiment modules |
-| `src/sutra/editions.py`, `src/sutra/lake.py` | One edition's artifact to silver rows; table definitions and replace-by-key writes |
-| `src/sutra/jobs/` | Job tasks as wheel console scripts (`sutra-acquire`, `sutra-parse`, …) run by `python_wheel_task` |
-| `src/sutra/translation.md`, `tools/translations.py` | Translation instructions; the session helper that lists untranslated passages and uploads a batch |
+| `src/sutra/editions.py`, `src/sutra/lake.py` | One edition's artifact to silver rows; replace-by-key and insert-missing writes |
+| `src/sutra/embedder.py`, `neighbors.py`, `linguistics.py`, `translation_batches.py` | Paid-once embedding under the spend limits; exact incremental neighbors; parse scope and reuse; translation batch checks |
+| `src/sutra/jobs/` | Job tasks as wheel console scripts (`sutra-acquire`, `sutra-parse`, `sutra-embed`, …) run by `python_wheel_task` |
+| `migrations/` | Alembic revisions: every table schema |
+| `src/sutra/translation.md`, `tools/translations.py`, `src/sutra/uc.py` | Translation instructions; the session helper that lists untranslated passages and uploads a batch; DuckDB reads through credential vending |
 | `api/` | Reader Lambda: routes, DuckDB access, credential and token caching |
 | `frontend/` | React reader |
 | `resources/`, `databricks.yml` | Bundle definitions |
@@ -191,6 +197,7 @@ Pure functions take rows and arrays and return rows. Unit tests run them locally
 - `alb-api` takes a Python runtime and ZIP package, as the `lambda` module already does. Otherwise the module gains that passthrough.
 - The reader Lambda can call the workspace's Unity Catalog API from the Ahara VPC: NAT or egress path.
 - Standard performance mode DBU use per task on the dev slice.
-- `ai_query` against the OpenRouter external-model endpoint for embeddings at 1024 dimensions. The custom provider must pass the `dimensions` parameter.
-- Stanza with CPU PyTorch in a serverless job environment.
+- The `linguistics` environment installs CPU PyTorch through `--extra-index-url` on whichever CPU architecture serverless assigns, and the task can download Stanza and Hugging Face models (the workspace's serverless network policy decides egress).
+- `toArrow()` on serverless Spark Connect for the vector columns, and memory for the full-corpus vector matrix in one task (645,401 × 1024 float32 is 2.6 GB).
+- `mlflow.data.load_delta` with an explicit table version on serverless, where Spark Connect has no JVM access.
 - The smallest neighbor depth k whose candidate union, reranked, matches an exact scan for sampled range queries on the dev slice. The graph shows 3 neighbors; k only needs to be larger if range ranking requires it.

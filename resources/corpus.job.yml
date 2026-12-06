@@ -5,7 +5,8 @@ resources:
       description: Source artifacts to the silver tables and their enrichment. Each task skips unchanged inputs.
       performance_target: STANDARD
       max_concurrent_runs: 1
-      # Stops a stuck run from billing. The 3-edition test took 8 minutes; a full corpus run has not finished yet.
+      # Stops a stuck run from billing. The 3-edition acquire and parse test took 8 minutes; Stanza over every
+      # English edition is estimated at 9-37 core-hours, so a full-corpus linguistics pass needs a longer limit.
       timeout_seconds: 10800
       queue:
         enabled: true
@@ -16,12 +17,26 @@ resources:
           default: ""
         - name: refresh
           default: "false"
+        # Dollars the embed task may spend on OpenRouter; 0 reports the estimate and embeds nothing.
+        - name: max_usd
+          default: "0"
       environments:
         - environment_key: corpus
           spec:
             environment_version: "4"
             dependencies:
               - ../dist/*.whl
+        # Stanza on the CPU. Serverless runs on x86_64 or aarch64; the PyTorch CPU index serves both.
+        - environment_key: linguistics
+          spec:
+            environment_version: "4"
+            dependencies:
+              - --extra-index-url https://download.pytorch.org/whl/cpu
+              - ../dist/*.whl
+              - torch==2.15.0
+              - stanza==1.15.1
+              - transformers==5.26.0
+              - peft==0.22.0
       tasks:
         - task_key: acquire
           environment_key: corpus
@@ -41,6 +56,53 @@ resources:
           python_wheel_task:
             package_name: sutra
             entry_point: sutra-parse
+            parameters:
+              - --catalog=${var.catalog}
+              - --editions={{job.parameters.editions}}
+              - --job-run-id={{job.run_id}}
+
+        - task_key: embed
+          depends_on:
+            - task_key: parse
+          environment_key: corpus
+          python_wheel_task:
+            package_name: sutra
+            entry_point: sutra-embed
+            parameters:
+              - --catalog=${var.catalog}
+              - --editions={{job.parameters.editions}}
+              - --max-usd={{job.parameters.max_usd}}
+              - --job-run-id={{job.run_id}}
+
+        - task_key: neighbors
+          depends_on:
+            - task_key: embed
+          environment_key: corpus
+          python_wheel_task:
+            package_name: sutra
+            entry_point: sutra-neighbors
+            parameters:
+              - --catalog=${var.catalog}
+              - --job-run-id={{job.run_id}}
+
+        - task_key: load_translations
+          depends_on:
+            - task_key: parse
+          environment_key: corpus
+          python_wheel_task:
+            package_name: sutra
+            entry_point: sutra-load-translations
+            parameters:
+              - --catalog=${var.catalog}
+              - --job-run-id={{job.run_id}}
+
+        - task_key: linguistics
+          depends_on:
+            - task_key: load_translations
+          environment_key: linguistics
+          python_wheel_task:
+            package_name: sutra
+            entry_point: sutra-linguistics
             parameters:
               - --catalog=${var.catalog}
               - --editions={{job.parameters.editions}}

@@ -18,6 +18,7 @@ The application finds and presents computed comparisons between historical relig
 | --- | --- |
 | `src/sutra/sources/<source>.py`, `source.py`, `parsers/` | One file per upstream source: editions, pinned artifacts, extraction and cleaning rules, inventory, windows, alignment |
 | `src/sutra/editions.py`, `lake.py`, `jobs/` | Databricks application: one edition's artifact to silver rows; row writes into the managed Delta tables; job tasks run as wheel entry points ([design](docs/design/databricks-application.md)) |
+| `src/sutra/embedder.py`, `neighbors.py`, `linguistics.py`, `translation_batches.py`, `translation.md`, `uc.py`, `tools/` | Corpus enrichment: paid-once embedding under `max_usd` and the daily limit; exact incremental neighbors; parse scope and reuse; translation instructions and batch checks; DuckDB reads through credential vending and the translation session tool |
 | `migrations/` | Alembic revisions: every table schema and schema change, applied by the deploy |
 | `databricks.yml`, `resources/`, `infrastructure/lakehouse/` | Job definitions (bundle); catalog, schemas, volumes, grants, secret scope and SQL warehouse (Terraform) |
 | `src/sutra/pipeline.py`, `corpus.py`, `coverage.py` | Local staged builds scoped by source, edition and stage; run lineage; SQLite schema; verification |
@@ -28,7 +29,7 @@ The application finds and presents computed comparisons between historical relig
 | `src/sutra/generation.py`, `translation.py` | Machine translation by text-generation models through OpenRouter under the paid-spend guard; cached answers |
 | `src/sutra/discovery/` | Label-free discovery methods: boundary evidence and choice, participant continuity and threads, hierarchical composition, resumption, porting to aligned originals, anchor chaining and local alignment, calibration, comparison views, ranking, metrics; events from dependency parses, narrative chains, structure-mapping alignment of event sequences and their structural contrast; recipe defaults for the discovery stages |
 | `src/sutra/recording.py`, `compositions.py` | Run-scoped compositions, containment, alignments and candidates under the data contract; the served (materialized) ones for the API |
-| `src/sutra/harness.py`, `slices.py`, `experiments/` | Research experiments on named slices: run lineage and reuse, one module per registry experiment, isolated evaluation judgments; questions in the [experiment registry](docs/design/narrative-experiments.dataset.json) |
+| `src/sutra/research_run.py`, `jobs/research.py`, `slices.py`, `experiments/` | Research experiments on named slices as the `experiment` and `evaluate` jobs: validation, fingerprint reuse, MLflow runs, outputs under the MLflow run ID, isolated evaluation judgments; one module per registry experiment; questions in the [experiment registry](docs/design/narrative-experiments.dataset.json) |
 | `src/sutra/evaluation.py` | Embedding-space controls: same-reference recovery across translations and languages; corpus cost projection |
 
 The source edition owns reference numbering. Align editions only where their reference systems correspond. Structural, alignment and computed edges have distinct types. For commands, read the local setup and evaluation sections in [README.md](README.md).

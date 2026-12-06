@@ -103,11 +103,24 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalog `sutra`, volumes, grants, SQL warehouse), applies the table migrations in `migrations/` with `alembic upgrade head` when a push changes them or the workflow is started by hand, and deploys the bundle in `databricks.yml`. A schema change is a new Alembic revision; `.venv/bin/alembic upgrade head --sql` prints its SQL without connecting. Deployment never starts a run.
 
-The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition) and `refresh`. Its `acquire` task stores each pinned artifact in the `bronze.sources` volume under its SHA-256 and records it in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true`. The `parse` task writes `silver.editions`, `units` and `locators`, replacing only the parsed editions, and rebuilds `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run. With the operator credential:
+The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition), `refresh` and `max_usd`. Each task skips inputs that have not changed:
+
+| Task | Writes |
+| --- | --- |
+| `acquire` | Each pinned artifact into the `bronze.sources` volume under its SHA-256, recorded in `bronze.artifacts`. An unpinned URL keeps its recorded snapshot unless `refresh` is `true` |
+| `parse` | `silver.editions`, `units` and `locators`, replacing only the parsed editions, and `gold.witness_alignments` for their alignment keys. An edition that fails its inventory checks keeps its previous rows and fails the run |
+| `embed` | `enrichment.embeddings` for passages in the model's languages without a vector. With `max_usd` at 0 it only reports the estimated cost; otherwise it stops before any request if the estimate exceeds `max_usd` or the daily limit |
+| `neighbors` | `gold.neighbors`: the top 3 units of other traditions and works for every embedded unit |
+| `load_translations` | `enrichment.translations` from the batch files in the `translation_inbox` volume |
+| `linguistics` | `enrichment.parses`: Stanza participants and events for English editions and for fully translated ones |
+
+The embed task reads the OpenRouter key from the `sutra` secret scope (key `openrouter-api-key`). With the operator credential:
 
 ```bash
 with-cred -- databricks jobs run-now --json '{"job_id": JOB_ID, "job_parameters": {"editions": "dao"}}'
 ```
+
+Claude translates in Claude Code sessions, following `src/sutra/translation.md`. `tools/translations.py pending EDITIONS --translator T` lists the passages a translator has not translated, and `tools/translations.py upload FILE` sends a finished batch to the inbox for the next `corpus` run. Both read through Unity Catalog credential vending and the Files API, so neither uses Databricks compute. Install them with `uv pip install -e '.[tools]'` and run them with the operator credential (`with-cred --` here).
 
 ## Research experiments
 
@@ -123,5 +136,7 @@ Discovery methods live in `src/sutra/discovery/` as functions over ordered unit 
 - independent comparison views, rank fusion and evaluation measures.
 
 Participants and events are extracted from English text by Stanza on the CPU (`src/sutra/entities.py`). Other languages receive threads from an aligned translation, or from a machine translation when no English edition is aligned. The discovery stages run the methods with defaults in `src/sutra/discovery/recipe.py`. The application reads materialized runs through the inspector, graph and comparison view. The [experiment registry](docs/design/narrative-experiments.dataset.json) lists the research questions and the runs behind results.
+
+Recorded experiments run as the Databricks `experiment` job: one module of `src/sutra/experiments/` on one slice of `src/sutra/slices.py`, with parameters `module`, `slice`, `params` (JSON overrides), `max_usd`, `force` and `holdout`. Each run is an MLflow run in the `sutra` experiment, and its outputs are rows of the `research` tables under its MLflow run ID. An identical finished run is reused unless `force` is `true`. The `evaluate` job scores a discovery run, named by its MLflow run ID in `params` (`{"run": "..."}`), against `evaluation.judgments`, as the evaluation identity.
 
 Run `make check` for library regression tests, frontend lint, TypeScript and a production frontend build. After `make build`, run `make verify` to reconcile the local editions and reference inventories against the acquired artifacts, the current source files, the semantic index, window contiguity, graph endpoints and the lineage records.

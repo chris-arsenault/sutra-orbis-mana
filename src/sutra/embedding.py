@@ -138,8 +138,8 @@ class OpenRouter:
         # this splits early rather than late.
         return len(text.encode()) // 2 > self.limit
 
-    def embed(self, texts):
-        key = os.environ.get("OPENROUTER_API_KEY")
+    def embed(self, texts, key=None):
+        key = key or os.environ.get("OPENROUTER_API_KEY")
         if not key:
             raise SpendRefused("OPENROUTER_API_KEY is not set. Run paid commands through with-cred --.")
         body = {"model": self.model, "input": texts, "dimensions": self.dimensions,

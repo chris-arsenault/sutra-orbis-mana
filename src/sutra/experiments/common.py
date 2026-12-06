@@ -119,8 +119,6 @@ def pairs(ctx, seqs, works="other"):
     """Edition pairs to compare: different works by default; 'all' includes translations of one work."""
     found = []
     for a, b in combinations(sorted(seqs), 2):
-        row = ctx._db.execute("SELECT (SELECT work FROM editions WHERE id=?)=(SELECT work FROM editions WHERE id=?)",
-                              (a, b)).fetchone()[0]
-        if works == "all" or not row:
+        if works == "all" or ctx.work(a) != ctx.work(b):
             found.append((a, b))
     return found

@@ -1,58 +1,55 @@
 """COMP-04: do participant threads read from a machine translation agree with threads read from a
 published translation of the same original?
 
-For each slice edition outside the extractor's languages with a slice edition in them aligned by
-native reference (its published translation), the original is translated by a generator, the
-local extractor reads the machine translation, and threads follow its participants. Each machine
-thread is carried through the reference alignment onto the published translation and scored by
-its best unit Jaccard with that edition's own threads (from its materialized participants).
-With a space, each machine-translated unit is compared with its published counterpart against
-random published units."""
+For each slice edition outside English with an English slice edition aligned by native reference
+(its published translation), the original's participants are those the corpus job's linguistics
+task read from its Claude translation, and threads follow them. Each machine thread is carried
+through the reference alignment onto the published translation and scored by its best unit
+Jaccard with that edition's own threads. With a model, each machine-translated unit is compared
+with its published counterpart against random published units. An original without a loaded
+translation and a parse of it fails before the run: translate it in a Claude Code session
+(src/sutra/translation.md) and run the corpus job first.
+"""
 
 import numpy as np
 
 from ..discovery import recipe
-from ..discovery.entities import Participants, members_of, threads
-from ..entities import Stanza, blocks, read as extract
-from ..translation import translate as translation_task
+from ..discovery.entities import members_of, threads
+from ..recording import ContractError
 
 EXPERIMENT = "COMP-04"
-PARAMS = {"generator": recipe.TRANSLATE["generator"], "block_chars": recipe.TRANSLATE["block_chars"],
-          "entities": recipe.ENTITIES, "threads": recipe.THREADS, "space": None, "controls": 20, "seed": 0}
+PARAMS = {"threads": recipe.THREADS, "space": None, "controls": 20, "seed": 0}
 SPACE_PARAMS = ("space",)
-GENERATOR_PARAMS = ("generator",)
+# The language the linguistics task reads natively; other editions are read through a translation.
+NATIVE = "en"
+
+
+def pairs(ctx):
+    """(original, published translation) pairs of the slice, aligned by native reference."""
+    return [(original, published) for original in ctx.editions if ctx.language(original) != NATIVE
+            for published in ctx.editions
+            if ctx.language(published) == NATIVE and ctx.aligned(original, published)]
+
+
+def check(ctx):
+    for original in sorted({o for o, _ in pairs(ctx)}):
+        if not ctx.translations(original) or ctx.parse_layer(original) != "translation":
+            raise ContractError(f"{original} needs a loaded Claude translation and its linguistics parse")
 
 
 def run(ctx):
-    extractor = Stanza()
-    ctx.metric("extractor", extractor.descriptor())
-    for original in ctx.editions:
-        if ctx.language(original) in extractor.languages:
-            continue
-        for published in ctx.editions:
-            if ctx.language(published) not in extractor.languages or not ctx.aligned(original, published):
-                continue
-            ctx.metric(f"{original}>{published}", compare(ctx, extractor, original, published))
+    for original, published in pairs(ctx):
+        ctx.metric(f"{original}>{published}", compare(ctx, original, published))
 
 
-def translate(ctx, original):
-    """{unit: English} for the original's units with text. Requests identical to the translate
-    stage's share its cached answers."""
-    work = ctx._db.execute("SELECT work FROM editions WHERE id=?", (original,)).fetchone()[0]
-    tasks = [translation_task([(u, t) for u, _, t in block], ctx.language(original), work)
-             for block in blocks(ctx.units(original), ctx.params["block_chars"])]
-    return dict(row for answer in ctx.generate(ctx.params["generator"], tasks) for row in answer)
-
-
-def compare(ctx, extractor, original, published):
-    texts = translate(ctx, original)
-    units = [{**u, "text": texts.get(u["id"], "")} for u in ctx.units(original)]
-    chains, mentions, _, stats = extract(units, extractor, ctx.params["entities"]["block_chars"])
-    texted = [u["id"] for u in units if u["text"].strip()]
-    machine = threads(Participants(texted, [(m[0], m[3]) for m in mentions], {c["id"]: c["label"] for c in chains}),
-                      ctx.params["threads"])
+def compare(ctx, original, published):
+    texts = ctx.translations(original)
+    machine_participants = ctx.participants(original)
+    texted = machine_participants.units
+    machine = threads(machine_participants, ctx.params["threads"])
     human = ctx.participants(published)
-    summary = {"units": len(texted), "chains": stats["chains"], "machine_threads": len(machine)}
+    summary = {"units": len(texted), "translated_units": sum(u in texts for u in texted),
+               "chains": len(machine_participants.labels), "machine_threads": len(machine)}
     if human is not None:
         reference = [set(members_of(t, human.units)[0]) for t in threads(human, ctx.params["threads"])]
         mapping = ctx.aligned(original, published)
@@ -73,16 +70,16 @@ def agreement(ctx, original, published, texts):
     random published units."""
     mapping = ctx.aligned(original, published)
     target = {u["id"]: u["text"] for u in ctx.units(published) if u["text"].strip()}
-    pairs = [(texts[u], " ".join(target[v] for v in vs if v in target)) for u, vs in mapping.items()
-             if u in texts and any(v in target for v in vs)]
-    if not pairs:
+    pairs_ = [(texts[u], " ".join(target[v] for v in vs if v in target)) for u, vs in mapping.items()
+              if u in texts and any(v in target for v in vs)]
+    if not pairs_:
         return None
     pool = list(target.values())
     controls = [pool[int(i)] for i in ctx.rng.integers(0, len(pool), ctx.params["controls"])]
-    distinct = sorted({t for pair in pairs for t in pair} | set(controls))
+    distinct = sorted({t for pair in pairs_ for t in pair} | set(controls))
     vectors = dict(zip(distinct, ctx.text_vectors(distinct, ctx.params["space"], "en")))
-    observed = np.array([vectors[a] @ vectors[b] for a, b in pairs])
-    control = np.array([np.mean([vectors[a] @ vectors[c] for c in controls]) for a, _ in pairs])
-    return {"pairs": len(pairs), "median": round(float(np.median(observed)), 4),
+    observed = np.array([vectors[a] @ vectors[b] for a, b in pairs_])
+    control = np.array([np.mean([vectors[a] @ vectors[c] for c in controls]) for a, _ in pairs_])
+    return {"pairs": len(pairs_), "median": round(float(np.median(observed)), 4),
             "control_median": round(float(np.median(control)), 4),
             "above_control": round(float(np.mean(observed > control)), 4)}

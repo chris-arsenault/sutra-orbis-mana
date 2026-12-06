@@ -16,11 +16,25 @@ def quoted(values):
     return ", ".join("'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'" for v in values)
 
 
+def frame(spark, catalog, name, rows):
+    """`rows` (dicts) as a DataFrame with the table's own schema; missing columns are null."""
+    schema = spark.table(f"{catalog}.{name}").schema
+    return spark.createDataFrame([tuple(r.get(f.name) for f in schema.fields) for r in rows], schema)
+
+
+def insert_missing(spark, catalog, name, rows, keys):
+    """Insert the rows whose `keys` columns match no existing row, in one MERGE; returns the count."""
+    if not rows:
+        return 0
+    view = f"incoming_{name.replace('.', '_')}"
+    frame(spark, catalog, name, rows).createOrReplaceTempView(view)
+    on = " AND ".join(f"t.{k} = s.{k}" for k in keys)
+    result = spark.sql(f"MERGE INTO {catalog}.{name} t USING {view} s ON {on} WHEN NOT MATCHED THEN INSERT *")
+    return int(result.first()["num_inserted_rows"])
+
+
 def replace(spark, catalog, name, rows, column, keys):
     """Replace the rows of `name` whose `column` is in `keys` with `rows`, in one atomic write."""
-    table = f"{catalog}.{name}"
-    schema = spark.table(table).schema
-    frame = spark.createDataFrame([tuple(r.get(f.name) for f in schema.fields) for r in rows], schema)
-    (frame.write.format("delta").mode("overwrite")
+    (frame(spark, catalog, name, rows).write.format("delta").mode("overwrite")
         .option("replaceWhere", f"{column} IN ({quoted(sorted(keys))})")
-        .saveAsTable(table))
+        .saveAsTable(f"{catalog}.{name}"))

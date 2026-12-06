@@ -10,6 +10,7 @@ on:
       - infrastructure/lakehouse/**
       - migrations/**
       - src/**
+      - tools/**
       - resources/**
       - databricks.yml
       - pyproject.toml
@@ -45,12 +46,15 @@ jobs:
       - name: Unit tests
         run: |
           uv venv
-          uv pip install -e '.[methods,legacy,migrate]'
+          uv pip install -e '.[methods,migrate,tools]'
           uv run --no-sync python -m unittest discover -s src -p 'test_*.py' -t src
       - name: Render migrations
         run: uv run --no-sync alembic upgrade head --sql
       - name: Lint
-        run: uvx ruff@0.17.6 check src/sutra/editions.py src/sutra/lake.py src/sutra/jobs migrations
+        run: >-
+          uvx ruff@0.17.6 check src/sutra/editions.py src/sutra/lake.py src/sutra/jobs src/sutra/neighbors.py
+          src/sutra/linguistics.py src/sutra/translation_batches.py src/sutra/uc.py src/sutra/embedder.py
+          src/sutra/recording.py src/sutra/research_run.py src/sutra/experiments tools migrations
 
   deploy:
     needs: test

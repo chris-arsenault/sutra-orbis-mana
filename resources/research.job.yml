@@ -1,0 +1,105 @@
+# Research runs tracked in MLflow (src/sutra/jobs/research.py). Both jobs validate before reading
+# any table and reuse an identical finished run unless `force` is true.
+resources:
+  experiments:
+    sutra:
+      name: /Workspace/Users/${workspace.current_user.userName}/sutra
+      permissions:
+        - service_principal_name: a529d872-d589-47d5-828f-0f5f69e3e630  # jobs
+          level: CAN_EDIT
+        - service_principal_name: 7e99b12f-9e46-465f-bfcd-17f4988b2c3d  # evaluation
+          level: CAN_EDIT
+        - service_principal_name: 85c53a8b-e135-4885-a50f-c7da2b5bdbaa  # operator
+          level: CAN_READ
+
+  jobs:
+    experiment:
+      name: experiment
+      description: One discovery module on one slice, recorded under its MLflow run ID in the research tables.
+      performance_target: STANDARD
+      max_concurrent_runs: 1
+      # Slice runs take minutes; this stops a stuck one from billing.
+      timeout_seconds: 7200
+      tags:
+        project: sutra-orbis-mana
+      parameters:
+        - name: module
+          default: smoke
+        - name: slice
+          default: smoke
+        # JSON object of parameter overrides.
+        - name: params
+          default: "{}"
+        # Dollars the run may spend embedding texts that have no vector; 0 refuses any embedding.
+        - name: max_usd
+          default: "0"
+        - name: force
+          default: "false"
+        - name: holdout
+          default: "false"
+      environments:
+        - environment_key: research
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+      tasks:
+        - task_key: experiment
+          environment_key: research
+          python_wheel_task:
+            package_name: sutra
+            entry_point: sutra-experiment
+            parameters:
+              - --catalog=${var.catalog}
+              - --module={{job.parameters.module}}
+              - --slice={{job.parameters.slice}}
+              - --params={{job.parameters.params}}
+              - --max-usd={{job.parameters.max_usd}}
+              - --force={{job.parameters.force}}
+              - --holdout={{job.parameters.holdout}}
+              - --mlflow-experiment=${resources.experiments.sutra.name}
+              - --job-run-id={{job.run_id}}
+
+    evaluate:
+      name: evaluate
+      description: An evaluation module against the judgments, as the evaluation identity.
+      # Only the evaluation identity reads judgments; the jobs identity has no access to them.
+      run_as:
+        service_principal_name: 7e99b12f-9e46-465f-bfcd-17f4988b2c3d
+      performance_target: STANDARD
+      max_concurrent_runs: 1
+      timeout_seconds: 3600
+      tags:
+        project: sutra-orbis-mana
+      parameters:
+        - name: module
+          default: evaluate
+        - name: slice
+          default: smoke
+        - name: params
+          default: "{}"
+        - name: force
+          default: "false"
+        - name: holdout
+          default: "false"
+      environments:
+        - environment_key: research
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+      tasks:
+        - task_key: evaluate
+          environment_key: research
+          python_wheel_task:
+            package_name: sutra
+            entry_point: sutra-evaluate
+            parameters:
+              - --catalog=${var.catalog}
+              - --module={{job.parameters.module}}
+              - --slice={{job.parameters.slice}}
+              - --params={{job.parameters.params}}
+              - --force={{job.parameters.force}}
+              - --holdout={{job.parameters.holdout}}
+              - --mlflow-experiment=${resources.experiments.sutra.name}
+              - --job-run-id={{job.run_id}}

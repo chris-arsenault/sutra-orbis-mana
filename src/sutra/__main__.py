@@ -2,7 +2,6 @@ import argparse
 import fcntl
 import json
 from contextlib import closing
-from datetime import timedelta
 
 from .corpus import DATA, connect
 from .embedding import ACTIVE, DAILY_LIMIT, SPACES, SpendRefused
@@ -39,35 +38,12 @@ def main():
     change = commands.add_parser("diff", help="Changes between two saved comparison runs")
     change.add_argument("before", type=int)
     change.add_argument("after", type=int)
-    experiment = commands.add_parser("experiment", help="Research experiments on named slices").add_subparsers(
-        dest="action", required=True)
-    trial = experiment.add_parser("run", help="Run a module in the Databricks experiment job")
-    trial.add_argument("module")
-    trial.add_argument("--slice", default="lakehouse-dev")
-    trial.add_argument("--snapshot", default="lakehouse-dev-v1", help="Versioned input snapshot name")
-    trial.add_argument("--set", action="append", default=[], metavar="PARAM=JSON", help="Override a parameter")
-    trial.add_argument("--force", action="store_true", help="Run again even when an identical run finished")
-    trial.add_argument("--holdout", action="store_true", help="Allow a holdout slice: final evaluation only")
-    listing = experiment.add_parser("list", help="Experiment runs, newest first")
-    listing.add_argument("--experiment", metavar="ID")
-    shown = experiment.add_parser("show", help="One run's parameters, inputs and statistics")
-    shown.add_argument("run", help="Local run ID or Databricks run key")
-    experiment.add_parser("slices", help="Named slices and their roles")
-    judgment = experiment.add_parser("judge", help="Record an evaluation-only judgment from source review")
-    judgment.add_argument("subject")
-    judgment.add_argument("verdict")
-    judgment.add_argument("--rationale", required=True)
-    judgment.add_argument("--evidence", required=True, action="append", metavar="UNIT", help="Cited unit or span id")
-    judgment.add_argument("--source", required=True, help="Who judged: agent source review, or a cited scholarly work")
     args = parser.parse_args()
 
     if args.command == "serve":
         from .server import serve
 
         serve(args.port)
-        return
-    if args.command == "experiment" and args.action == "run":
-        run_databricks_experiment(parser, args)
         return
     with closing(connect()) as db:
         try:
@@ -98,8 +74,6 @@ def run(parser, args, db):
         print(json.dumps(diff(db, args.before, args.after), ensure_ascii=False, indent=1))
     elif args.command == "compare":
         print_comparison(db, args)
-    elif args.command == "experiment":
-        experiment_(parser, args, db)
     elif args.command == "lineage":
         report = lineage(db, args.entity)
         if args.json:
@@ -140,72 +114,6 @@ def build_(parser, args, db):
         print(f"Paid model calls spent ${result.budget.spent:.4f}")
     if result.failed:
         raise SystemExit("Inspect failed editions: " + ", ".join(sorted(result.failed)))
-
-
-def experiment_(parser, args, db):
-    from . import harness
-    from .slices import SLICES
-
-    if args.action == "slices":
-        for s in SLICES.values():
-            print(f"{s.name:16} {s.role:8} {', '.join(s.editions)}\n{'':26}{s.note}")
-    elif args.action == "judge":
-        with db:
-            number = harness.record_judgment(db, args.subject, args.verdict, args.rationale, args.evidence, args.source)
-        print(f"judgment {number}")
-    elif args.action == "show":
-        if args.run.isdecimal() and len(args.run) < 64:
-            row = db.execute("SELECT * FROM runs WHERE id=? AND stage='experiment'", (args.run,)).fetchone()
-        else:
-            from .databricks_runs import from_environment
-
-            tracking = from_environment()
-            if not tracking:
-                parser.error("Databricks experiment tracking is required to show a lakehouse run key")
-            try:
-                row = tracking.get(args.run)
-            except harness.ContractError as error:
-                parser.error(str(error))
-            row.pop("results")
-        if not row:
-            parser.error(f"no experiment run {args.run}")
-        print(json.dumps({**dict(row), **{k: json.loads(row[k] or "null") for k in ("params", "inputs", "stats")}},
-                         ensure_ascii=False, indent=1))
-    elif args.action == "list":
-        for r in harness.history(db, args.experiment):
-            state = r["stats"].get("error") or ("running or interrupted" if not r["finished"] else
-                                                json.dumps(r["stats"].get("metrics"), ensure_ascii=False))
-            print(f"run {r['id']:>6} {r['started']} {r['scope']:40} {state}")
-
-
-def run_databricks_experiment(parser, args):
-    from databricks.sdk import WorkspaceClient
-
-    overrides = {}
-    for item in args.set:
-        key, _, value = item.partition("=")
-        try:
-            overrides[key] = json.loads(value)
-        except json.JSONDecodeError:
-            parser.error(f"--set {key}: the value is JSON, e.g. 8, \"text\" or [2,4]")
-
-    jobs = WorkspaceClient().jobs
-    name = "Sutra Orbis Mana experiments"
-    matches = list(jobs.list(name=name))
-    if len(matches) != 1:
-        parser.error(f"Expected one Databricks job named {name!r}, found {len(matches)}")
-    submitted = jobs.run_now(job_id=matches[0].job_id, job_parameters={
-        "module": args.module,
-        "slice": args.slice,
-        "snapshot": args.snapshot,
-        "parameters": json.dumps(overrides, ensure_ascii=False),
-        "force": str(args.force).lower(),
-        "holdout": str(args.holdout).lower(),
-    })
-    print(jobs.get_run(submitted.run_id).run_page_url, flush=True)
-    finished = submitted.result(timeout=timedelta(hours=1))
-    output = jobs.get_run_output(finished.tasks[0].run_id)
-    print(output.notebook_output.result)
 
 
 def print_comparison(db, args):
