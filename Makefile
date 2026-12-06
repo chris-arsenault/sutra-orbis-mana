@@ -4,7 +4,7 @@ PYTHON = .venv/bin/python
 
 setup: $(PYTHON)
 	uv pip install --python $(PYTHON) --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
-	uv pip install --python $(PYTHON) -e '.[methods,linguistics,legacy]'
+	uv pip install --python $(PYTHON) -e '.[linguistics,tools]'
 	pnpm --dir frontend install --frozen-lockfile
 
 $(PYTHON):

@@ -195,7 +195,11 @@ Pure functions take rows and arrays and return rows. Unit tests run them locally
 - `alb-api` takes a Python runtime and ZIP package, as the `lambda` module already does. Otherwise the module gains that passthrough.
 - The reader Lambda can call the workspace's Unity Catalog API from the Ahara VPC: NAT or egress path.
 - Standard performance mode DBU use per task on the dev slice.
-- The `linguistics` environment installs CPU PyTorch through `--extra-index-url` on whichever CPU architecture serverless assigns, and the task can download Stanza and Hugging Face models (the workspace's serverless network policy decides egress).
 - `toArrow()` on serverless Spark Connect for the vector columns, and memory for the initial set's vector matrix in one task.
-- `mlflow.data.load_delta` with an explicit table version on serverless, where Spark Connect has no JVM access.
+
+Verified on 2026-12-06:
+
+- The initial set loads: acquire and parse wrote 53 editions and 38,107 units in about 7 minutes of task time (run 443501465226876), matching the local inventory edition by edition.
+- The `linguistics` environment installs CPU PyTorch and downloads the Stanza and Hugging Face models (about 2.8 GB). Stanza with coreference parsed the smoke slice, 39,201 words, in 2,861 seconds including the downloads (run 1030710557149789): about 14 words a second. The task now logs CPU count and words per second per edition.
+- The experiment job reads the slice at pinned versions, logs `mlflow.data.load_delta` inputs (MLflow cannot profile a Spark Connect DataFrame and says so), records outputs under the MLflow run ID, and reuses an identical finished run. The evaluate job runs as `sutra-evaluation` and reads judgments and a discovery run's results.
 - The smallest neighbor depth k whose candidate union, reranked, matches an exact scan for sampled range queries on the dev slice. The graph shows 3 neighbors; k only needs to be larger if range ranking requires it.

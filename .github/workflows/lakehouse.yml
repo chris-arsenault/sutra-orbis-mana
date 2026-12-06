@@ -46,7 +46,7 @@ jobs:
       - name: Unit tests
         run: |
           uv venv
-          uv pip install -e '.[methods,migrate,tools]'
+          uv pip install -e '.[migrate,tools]'
           uv run --no-sync python -m unittest discover -s src -p 'test_*.py' -t src
       - name: Render migrations
         run: uv run --no-sync alembic upgrade head --sql

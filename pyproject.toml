@@ -11,11 +11,12 @@ dependencies = [
     "pypdf==7.2.0",
     # pypdf decodes embedded font encodings with fontTools.
     "fonttools==4.69.1",
+    # Linear assignment for structure-mapping participant correspondences. Pinned here so the jobs
+    # never fall back on the serverless image's SciPy, which predates this NumPy.
+    "scipy==1.18.1",
 ]
 
 [project.optional-dependencies]
-# Linear assignment for structure-mapping participant correspondences.
-methods = ["scipy==1.18.1"]
 # English participant extraction (named entities and coreference) on the CPU. torch comes from the
 # CPU wheel index.
 linguistics = ["torch==2.15.0", "stanza==1.15.1", "transformers==5.26.0", "peft==0.22.0"]
