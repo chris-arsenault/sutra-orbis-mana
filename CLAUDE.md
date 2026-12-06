@@ -2,37 +2,45 @@
 
 ## Constraints
 
-The application runs on Databricks as designed in [docs/design/databricks-application.md](docs/design/databricks-application.md). Corpus builds and research are batch serverless jobs that the researcher starts; they write managed Delta tables in the one catalog, `sutra`, and track runs in MLflow. Reading uses no Databricks compute and nothing that bills while idle: an Ahara static site and Lambda read the tables through Unity Catalog credential vending. There is one environment.
+- **Platform:** The application runs on Databricks as designed in [docs/design/databricks-application.md](docs/design/databricks-application.md). Corpus builds and recorded research run as batch serverless Lakeflow Jobs writing Unity Catalog managed Delta tables (`sutra`) and managed MLflow. Reading uses no Databricks compute and nothing billed while idle (Ahara static site + Lambda API via Unity Catalog credential vending). There is one environment.
+- **Initial corpus scope:** Research has not yet established usable cross-tradition comparison methods, so jobs load, parse, and embed only the initial edition set in `src/sutra/initial.py` (53 editions, 38,107 passages). Do not load, parse, or embed the full corpus; the set grows only by a user-approved change.
+- **Spend and compute approval:** Do not start a billable Databricks job, OpenRouter embedding call, or large compute run without the user's go-ahead for that run and measured slice costs/timings first. Embeddings use Qwen3-Embedding-8B via OpenRouter under explicit `max_usd` and daily limits (`DAILY_LIMIT` is never raised or bypassed). No zero-data-retention host restriction; no legacy vector preservation.
+- **Model boundary:** Chat/frontier models do not perform analysis (accounts, contrast, boundary judgment, relations). Analysis uses custom algorithms built from known techniques. Claude translates only in Claude Code sessions on the user's subscription (no paid translation API).
+- **Source fidelity:** Preserve the 18 traditions ([docs/corpus/traditions.dataset.json](docs/corpus/traditions.dataset.json)), rights, source citations, and native boundaries of every edition. Comparisons are computed, not hand-labelled: do not add curated narratives, theme tags, event taxonomies, or curated parallels. Every computed similarity edge carries its method and evidence.
+- **Legacy retirement:** The local SQLite pipeline, local server, and legacy evaluation/generation code are being retired. Delete each piece in the change whose Databricks replacement preserves its protections (pre-run validation, fingerprint reuse, slice limits, output contract, durable outputs, spend limit, evaluation isolation), and not before. Delete superseded documents rather than keeping them.
 
-The research may not yield usable results, so the corpus is built and embedded only as far as the explorations need: the jobs load, parse and embed only the initial edition set in `src/sutra/initial.py`. Do not propose loading or embedding the whole corpus; the set grows only by a change the user approves.
+## Research discipline
 
-Do not start a billable job run, embedding or model call without the user's go-ahead for that run. Embeddings use Qwen3-Embedding-8B through OpenRouter; paid embedding runs only under an explicit spend limit, and the local `DAILY_LIMIT` is not raised or bypassed. Claude translates in Claude Code sessions on the user's subscription; there is no paid translation API.
+Follow [docs/design/research.md](docs/design/research.md) for all exploratory work:
 
-The local SQLite pipeline, experiment harness and server are being replaced. Delete each piece in the change whose Databricks replacement keeps its protections (validation before compute, fingerprint reuse, slice limits, the output contract, durable per-run outputs with failures recorded, the spend limit, evaluation isolation), and not before. Delete superseded documents rather than keeping them.
+- **Start with a learning objective, not a parameter sweep.** State the specific unknown, competing mechanisms, minimal checkable slice, and decision unlocked before running anything.
+- **Inspect real text outputs.** Always read concrete passages and matches; never judge a representation solely by aggregate metrics on a tiny probe set.
+- **Known parallels are sanity checks only.** Never optimize representation choices to maximize recall on famous parallels.
+- **Separate cleanup from research.** Parser garbage (`"...."`, `"(…)"`) and shared-lineage grouping (e.g., KJV vs. JPS) are data/metadata fixes, not representation experiments.
+- **Prove tool viability on small samples first.** Iterate locally on slices read via Unity Catalog credential vending (free); promote to a Databricks `experiment` job once a finding or method is worth recording in MLflow.
 
-Preserve the rights, source citations and native boundaries of every edition. A computed similarity edge carries the method and evidence for the comparison.
+## Code layout
 
-## Project
-
-The application finds and presents computed comparisons between historical religious passages across traditions. The researcher can trace each result back to the source edition. Comparisons are computed, not hand-labelled: do not add curated narratives, theme tags or event labels.
+### Active (Databricks application and research library)
 
 | Location | Responsibility |
 | --- | --- |
-| `src/sutra/sources/<source>.py`, `source.py`, `parsers/` | One file per upstream source: editions, pinned artifacts, extraction and cleaning rules, inventory, windows, alignment |
-| `src/sutra/initial.py` | The initial edition set: the only editions the jobs build, split into development and held-out works |
-| `src/sutra/editions.py`, `lake.py`, `jobs/` | Databricks application: one edition's artifact to silver rows; row writes into the managed Delta tables; job tasks run as wheel entry points ([design](docs/design/databricks-application.md)) |
-| `src/sutra/embedder.py`, `neighbors.py`, `linguistics.py`, `translation_batches.py`, `translation.md`, `uc.py`, `tools/` | Corpus enrichment: paid-once embedding under `max_usd` and the daily limit; exact incremental neighbors; parse scope and reuse; translation instructions and batch checks; DuckDB reads through credential vending and the translation session tool |
-| `migrations/` | Alembic revisions: every table schema and schema change, applied by the deploy |
-| `databricks.yml`, `resources/`, `infrastructure/lakehouse/` | Job definitions (bundle); catalog, schemas, volumes, grants, secret scope and SQL warehouse (Terraform) |
-| `src/sutra/pipeline.py`, `corpus.py`, `coverage.py` | Local staged builds scoped by source, edition and stage; run lineage; SQLite schema; verification |
-| `src/sutra/spans.py` | Editorial boundaries, mechanical windows and range membership |
-| `src/sutra/embedding.py`, `research.py`, `graph.py` | Embedding spaces and the paid-spend guard, cached vectors, comparison methods and typed adjacency |
-| `src/sutra/server.py`, `frontend/src/` | Loopback API, local source artifacts and React research views |
-| `src/sutra/entities.py` | Local participant and event extraction (Stanza entities, coreference and dependency parses) over English editions and machine translations; translations carry it to aligned originals |
-| `src/sutra/generation.py`, `translation.py` | Machine translation by text-generation models through OpenRouter under the paid-spend guard; cached answers |
-| `src/sutra/discovery/` | Label-free discovery methods: boundary evidence and choice, participant continuity and threads, hierarchical composition, resumption, porting to aligned originals, anchor chaining and local alignment, calibration, comparison views, ranking, metrics; events from dependency parses, narrative chains, structure-mapping alignment of event sequences and their structural contrast; recipe defaults for the discovery stages |
-| `src/sutra/recording.py`, `compositions.py` | Run-scoped compositions, containment, alignments and candidates under the data contract; the served (materialized) ones for the API |
-| `src/sutra/research_run.py`, `jobs/research.py`, `slices.py`, `experiments/` | Research experiments on named slices as the `experiment` and `evaluate` jobs: validation, fingerprint reuse, MLflow runs, outputs under the MLflow run ID, isolated evaluation judgments; one module per registry experiment; questions in the [experiment registry](docs/design/narrative-experiments.dataset.json) |
-| `src/sutra/evaluation.py` | Embedding-space controls: same-reference recovery across translations and languages; corpus cost projection |
+| `docs/design/research.md` | Exploratory research discipline, 2026-12-06 baselines, open learning questions, findings log |
+| `docs/design/databricks-application.md` | Databricks platform, catalog, cost model, jobs, and planned Ahara reader architecture |
+| `docs/corpus/traditions.dataset.json` | Roster of the 18 traditions and source families |
+| `src/sutra/sources/<source>.py`, `source.py`, `parsers/` | Upstream source definitions, pinned artifacts, parsers, inventory checks, witness alignment |
+| `src/sutra/initial.py`, `slices.py` | Tagged 53-edition initial set (development + held-out split) and named research slices |
+| `src/sutra/editions.py`, `lake.py`, `jobs/` | Databricks corpus and research jobs (wheel console scripts) |
+| `src/sutra/embedder.py`, `neighbors.py`, `linguistics.py`, `translation_batches.py`, `translation.md`, `uc.py`, `tools/` | OpenRouter Qwen3-8B embedding under spend limits, exact neighbors, Stanza parse scope, Claude translation batches, DuckDB reads via credential vending |
+| `src/sutra/discovery/`, `src/sutra/methods/` | Pure-function comparison and discovery methods (segmentation, composition, alignment, calibration, events, contrast, metrics) |
+| `src/sutra/recording.py`, `research_run.py`, `experiments/` | Databricks `experiment` and `evaluate` job core: pre-run validation, fingerprint reuse, output contract, evaluation isolation |
+| `migrations/`, `databricks.yml`, `resources/`, `infrastructure/lakehouse/` | Alembic Delta table schemas, Lakeflow Job bundle, Terraform catalog/volumes/grants/warehouse |
 
-The source edition owns reference numbering. Align editions only where their reference systems correspond. Structural, alignment and computed edges have distinct types. For commands, read the local setup and evaluation sections in [README.md](README.md).
+### Legacy (local SQLite stack — to be deleted as Databricks + Ahara reader replace it)
+
+| Location | Responsibility |
+| --- | --- |
+| `src/sutra/pipeline.py`, `corpus.py`, `coverage.py`, `spans.py`, `embedding.py`, `research.py`, `graph.py`, `compositions.py`, `entities.py`, `generation.py`, `translation.py`, `evaluation.py`, `server.py` | Local SQLite staged pipeline, loopback API server, and pre-Databricks helpers |
+| `frontend/src/` | React research UI (will connect to the Ahara Lambda API in M5) |
+
+For commands and local setup, see [README.md](README.md).

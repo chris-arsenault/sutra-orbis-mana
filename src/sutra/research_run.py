@@ -1,7 +1,7 @@
 """The core of the Databricks experiment and evaluate jobs: research methods run on named slices.
 
 An experiment is a module in sutra/experiments/ that declares
-  EXPERIMENT    its ID in docs/design/narrative-experiments.dataset.json
+  EXPERIMENT    short identifier for the experiment family/module
   PARAMS        default parameters, as JSON values
   SPACE_PARAMS  the parameters that hold the embedding model; None is an unused model
   ROLE          "discovery" (default) or "evaluation"
