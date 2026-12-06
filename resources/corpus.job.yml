@@ -5,8 +5,8 @@ resources:
       description: Source artifacts to the silver tables and their enrichment. Each task skips unchanged inputs.
       performance_target: STANDARD
       max_concurrent_runs: 1
-      # Stops a stuck run from billing. The 3-edition acquire and parse test took 8 minutes; Stanza over every
-      # English edition is estimated at 9-37 core-hours, so a full-corpus linguistics pass needs a longer limit.
+      # Stops a stuck run from billing. The 3-edition acquire and parse test took 8 minutes. A larger
+      # linguistics or neighbors run sets its limit from a measured slice run.
       timeout_seconds: 10800
       queue:
         enabled: true

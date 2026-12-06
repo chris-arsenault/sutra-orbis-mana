@@ -101,13 +101,9 @@ class LocalTEI:
 
 
 class OpenRouter:
-    """An embedding model through OpenRouter, billed per input token from prepaid credit.
-
-    Requests are restricted to HOSTS and to endpoints with zero data retention. The host is not
-    part of the descriptor: each serves the same published weights."""
+    """An embedding model through OpenRouter, billed per input token from prepaid credit."""
 
     URL = "https://openrouter.ai/api/v1/embeddings"
-    HOSTS = ["deepinfra", "nebius"]
     batch = 64
     workers = 4
     per_text = 0.0
@@ -142,8 +138,7 @@ class OpenRouter:
         key = key or os.environ.get("OPENROUTER_API_KEY")
         if not key:
             raise SpendRefused("OPENROUTER_API_KEY is not set. Run paid commands through with-cred --.")
-        body = {"model": self.model, "input": texts, "dimensions": self.dimensions,
-                "provider": {"only": self.HOSTS, "zdr": True}}
+        body = {"model": self.model, "input": texts, "dimensions": self.dimensions}
         request = Request(self.URL, data=json.dumps(body).encode(),
                           headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         for attempt in range(6):

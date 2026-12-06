@@ -18,13 +18,11 @@ Prices: AWS Premium, US West (Oregon), from Databricks' pricing data on 2026-12-
 | --- | --- | --- |
 | Embed the corpus with Qwen3-Embedding-8B | ~35M tokens at OpenRouter's $0.01/M, called from the job | About $0.35, plus the job's compute |
 | Translate non-English text | Claude in Claude Code on the researcher's subscription. Upper bound if every non-English edition is translated: ~31M input and ~12M output tokens | No per-token charge; limited by subscription usage |
-| Stanza parses | ~13M English and translated words at an assumed 100–400 words/s per core, 9–37 core-hours | Roughly $1–7 |
-| Neighbors | ~1.5 × 10^15 FLOPs, about 14 core-hours | Roughly $1–3 |
-| Acquire and parse | Minutes | Under $1 |
-| One slice experiment | A few core-minutes plus the one-minute minimum | Cents |
-| One corpus-scale discovery run | Core-hours | A few dollars |
+| Stanza parses | Not estimated: the editions, the Stanza processors and the translation coverage are not chosen | Measured on a slice first |
+| Neighbors | Not estimated: depends on how many units are embedded and the vector dimensions | Measured on a slice first |
+| Acquire and parse | The 3-edition test took 8 minutes | Under $1 |
 
-A full first population is roughly $3–12, most of it CPU time for Stanza and neighbors. Later builds pay only for changed editions and new hashes. Serverless DBUs per core-hour are not published, so the Stanza, neighbors and experiment rows assume about 0.25–0.5 DBU per vCPU-hour. M3 replaces those assumptions with measured `system.billing.usage` figures from the dev slice.
+Experiments are not estimated until their modules and slices are chosen. Later builds pay only for changed editions and new hashes. Serverless DBUs per core-hour are not published, so a run's cost comes from `system.billing.usage` after it runs, and a larger run's scope and timeout are set from a measured slice run.
 
 Algorithm design iterates on the pure-function library locally against slices read through credential vending. Those reads are free, and local iteration avoids $0.75/DBU interactive serverless. Recorded experiments run as jobs.
 
@@ -73,13 +71,13 @@ The Lakeflow Job `corpus` runs on demand. Parameters choose the editions; empty 
 5. `load_translations`: validate the batch files in `translation_inbox` and `MERGE` them into `enrichment.translations`. A batch loads whole or not at all: each row must match a current unit's input hash, and a passage already translated by that translator is skipped when identical and rejected when different. Loaded files move to `translation_inbox/loaded/`; a rejected file stays and fails the task after the others load.
 6. `linguistics`: Stanza participants and events for English editions, and for other editions through their Claude translation once every passage has one. Chains join across an edition's blocks, so the edition is the unit of reuse: an edition is reparsed when its texts or the parser (Stanza versions, settings, extraction code) change. Each parse passes the recording contract's participant and event checks before it is written. Porting to aligned originals belongs to the experiments.
 
-A rerun costs nothing for unchanged editions and texts, apart from job startup. The job stops after 3 hours; a full-corpus linguistics pass needs a longer limit, set when its scope is chosen.
+A rerun costs nothing for unchanged editions and texts, apart from job startup. The job stops after 3 hours; a larger run's limit comes from a measured slice run.
 
 ### Models
 
-Qwen3-Embedding-8B at 1024 dimensions is the embedding model. The jobs call OpenRouter directly with the API key from the `sutra` secret scope, restricting each request to zero-data-retention hosts (DeepInfra, Nebius) and passing the dimensions. OpenRouter bills per token; Databricks bills only the job's compute. Every vector records its tokens and dollars, so spend is a sum over `enrichment.embeddings`. The `corpus` job's `embed` task and the `experiment` job embed, both under a `max_usd` and the daily limit in `src/sutra/embedding.py`.
+Qwen3-Embedding-8B at 1024 dimensions is the embedding model. The jobs call OpenRouter directly with the API key from the `sutra` secret scope, passing the dimensions. OpenRouter bills per token; Databricks bills only the job's compute. Every vector records its tokens and dollars, so spend is a sum over `enrichment.embeddings`. The `corpus` job's `embed` task and the `experiment` job embed, both under a `max_usd` and the daily limit in `src/sutra/embedding.py`.
 
-An AI Gateway external-model endpoint was the first design. Its documentation does not establish that OpenRouter's per-request provider restriction or the `dimensions` parameter reach a custom provider, and its usage tracking is a paid feature that duplicates the per-vector cost records.
+An AI Gateway external-model endpoint was the first design. Its documentation does not establish that the `dimensions` parameter reaches a custom provider, and its usage tracking is a paid feature that duplicates the per-vector cost records.
 
 ### Translations
 

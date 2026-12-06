@@ -2,8 +2,8 @@
 
 The corpus job's embed task and the experiment job embed through an Embedder. A text's vector is
 stored in enrichment.embeddings under the model and the text's SHA-256 (silver.units.input_sha for
-a passage), so a text is paid for once. Requests go to OpenRouter directly, restricted per request
-to zero-data-retention hosts, at 1024 dimensions (sutra/embedding.py, OpenRouter).
+a passage), so a text is paid for once. Requests go to OpenRouter directly, at 1024 dimensions
+(sutra/embedding.py, OpenRouter).
 
 Spend: before any request the estimated cost of every missing text must fit the run's max_usd and
 the UTC day's DAILY_LIMIT across everything already recorded; each round of requests is checked
