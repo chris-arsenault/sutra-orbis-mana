@@ -11,7 +11,7 @@ from ..discovery import boundaries, recipe, signals, views
 from . import common
 
 EXPERIMENT = "REP-01"
-PARAMS = {"space": "qwen3-8b-1024", "direct_space": None, "works": "other", "top": 10, "segment": recipe.SEGMENT,
+PARAMS = {"space": "qwen3-8b", "direct_space": None, "works": "other", "top": 10, "segment": recipe.SEGMENT,
           "view_params": {"threshold": 0.5, "gap_open": 0.3, "gap_extend": 0.1, "transport_reg": 0.05}}
 SPACE_PARAMS = ("space", "direct_space")
 

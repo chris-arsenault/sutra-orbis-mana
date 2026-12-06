@@ -11,7 +11,7 @@ from . import common
 from .views import spans
 
 EXPERIMENT = "RANK-02"
-PARAMS = {"space": "qwen3-8b-1024", "works": "other", "pool": 20, "top": 10, "per_pair": 50, "fusion_k": 60,
+PARAMS = {"space": "qwen3-8b", "works": "other", "pool": 20, "top": 10, "per_pair": 50, "fusion_k": 60,
           "views": ["pooled", "coverage", "transport", "sequence", "local", "lexical"],
           "segment": recipe.SEGMENT,
           "view_params": {"threshold": 0.5, "gap_open": 0.3, "gap_extend": 0.1, "transport_reg": 0.05}}

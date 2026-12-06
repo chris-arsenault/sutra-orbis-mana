@@ -32,7 +32,7 @@ import numpy as np
 
 from .discovery.entities import Participants
 from .discovery.sequence import build as build_sequence
-from .embedder import MODEL  # Qwen3-Embedding-8B at 1024 dimensions: the corpus job's vectors
+from .embedder import MODEL, setting  # Qwen3-Embedding-8B settings: instruction and dimensions
 from .recording import ContractError, MemoryUnits, RunRecorder
 from .slices import SLICES
 from .sources import EDITIONS
@@ -125,8 +125,11 @@ def plan(name, slice_name, overrides=None, *, role, holdout=False):
         raise ContractError(f"{name} has no parameters {unknown}; it has {sorted(module.PARAMS)}")
     params = json.loads(json.dumps({**module.PARAMS, **overrides}))
     for param in getattr(module, "SPACE_PARAMS", ()):
-        if params[param] not in (None, MODEL):
-            raise ContractError(f"{param}: the only embedding model is {MODEL!r} (or null for none)")
+        if params[param] is not None:
+            try:
+                setting(params[param])
+            except ValueError as error:
+                raise ContractError(f"{param}: {error}") from None
     return Plan(name, module, slice_, params, role)
 
 
@@ -270,19 +273,23 @@ class Context(RunRecorder):
         return {u: sorted(set(vs), key=position.get) for u, vs in mapping.items()}
 
     def space(self, spec):
-        if spec != MODEL or not self._uses_model:
-            raise ContractError(f"Experiments use the model {MODEL!r}, named in SPACE_PARAMS")
+        """The embedding setting a parameter names (sutra/embedder.py setting)."""
+        if not self._uses_model:
+            raise ContractError("This run names no embedding setting in SPACE_PARAMS")
         if self._embedder is None:
             raise ContractError("This run has no embedder")
-        return spec
+        try:
+            return setting(spec)
+        except ValueError as error:
+            raise ContractError(str(error)) from None
 
     def vectors(self, edition, spec):
-        """Unit vectors of an edition's units with text, through the embeddings cache. Embedding
-        a missing text needs the job's max_usd."""
+        """Unit vectors of an edition's units with text under an embedding setting, through the
+        embeddings cache. Embedding a missing text needs the job's max_usd."""
         self._edition(edition)
-        self.space(spec)
+        setting_ = self.space(spec)
         units = [u for u in self._inputs.units[edition] if u["text"].strip()]
-        vectors = self._embedder.vectors([u["text"] for u in units]) if units else []
+        vectors = self._embedder.vectors([u["text"] for u in units], setting_) if units else []
         return {u["id"]: np.asarray(v) for u, v in zip(units, vectors, strict=True)}
 
     def sequence(self, edition, spec):
@@ -300,10 +307,10 @@ class Context(RunRecorder):
     def text_vectors(self, texts, spec, language=None):
         """Vectors for arbitrary texts (whole spans, for instance), through the embeddings cache.
         Oversized texts are refused rather than truncated."""
-        self.space(spec)
+        setting_ = self.space(spec)
         if too_long := [t for t in texts if len(t.encode()) // 2 > INPUT_TOKENS]:
             raise ContractError(f"{len(too_long)} texts exceed the model input; embed their parts and pool them instead")
-        return [np.asarray(v) for v in self._embedder.vectors(list(texts))] if texts else []
+        return [np.asarray(v) for v in self._embedder.vectors(list(texts), setting_)] if texts else []
 
 
 class EvaluationContext(Context):

@@ -11,7 +11,7 @@ from ..discovery import recipe
 from . import common
 
 EXPERIMENT = "COMP-02"
-PARAMS = {"space": "qwen3-8b-1024", "segment": recipe.SEGMENT, "resume": recipe.RESUME}
+PARAMS = {"space": "qwen3-8b", "segment": recipe.SEGMENT, "resume": recipe.RESUME}
 SPACE_PARAMS = ("space",)
 
 

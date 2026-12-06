@@ -126,12 +126,12 @@ class FakeStore:
     def __init__(self):
         self.rows = {}
 
-    def known(self, shas):
-        return {h: np.asarray(self.rows[h]["vector"], "<f4") for h in shas if h in self.rows}
+    def known(self, model, shas):
+        return {h: np.asarray(self.rows[model, h]["vector"], "<f4") for h in shas if (model, h) in self.rows}
 
     def put(self, rows):
         for r in rows:
-            self.rows.setdefault(r["input_sha"], r)
+            self.rows.setdefault((r["model"], r["input_sha"]), r)
 
 
 class EmbedderTest(unittest.TestCase):
@@ -165,6 +165,26 @@ class EmbedderTest(unittest.TestCase):
     def test_blank_texts_are_refused(self):
         with self.assertRaises(ValueError):
             self.embedder(limit=1.0).vectors([" "])
+
+    def test_instructions_are_stored_apart_and_dimensions_are_read_from_full_vectors(self):
+        from sutra.embedder import DEFAULT, MODEL, Setting, setting
+
+        embedder = self.embedder(limit=100.0)
+        embedder.vectors(["ab"])
+        instructed = Setting("Find", 2)
+        embedder.vectors(["ab"], instructed)
+        self.assertEqual(self.space.calls[-1][0], ["Instruct: Find\nQuery:ab"])
+        self.assertEqual({m for m, _ in self.store.rows}, {DEFAULT.stored, instructed.stored})
+        calls = len(self.space.calls)
+        [short] = embedder.vectors(["ab"], Setting(None, 1))
+        self.assertEqual(len(self.space.calls), calls)
+        self.assertEqual(short.shape, (1,))
+        self.assertAlmostEqual(float(np.linalg.norm(short)), 1.0, places=6)
+        self.assertEqual(setting(MODEL), DEFAULT)
+        self.assertEqual(setting({"instruction": "Find", "dimensions": 64}), Setting("Find", 64))
+        for bad in ("qwen3-8b-1024", {"dimensions": 0}, {"instruction": ""}, {"base": MODEL}):
+            with self.assertRaises(ValueError):
+                setting(bad)
 
 
 class LinguisticsLayerTest(unittest.TestCase):

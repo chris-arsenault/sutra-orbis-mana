@@ -10,7 +10,7 @@ refuses rather than embedding.
 import numpy as np
 
 EXPERIMENT = "SYS-01"
-PARAMS = {"space": "qwen3-8b-1024", "top": 3}
+PARAMS = {"space": "qwen3-8b", "top": 3}
 SPACE_PARAMS = ("space",)
 
 

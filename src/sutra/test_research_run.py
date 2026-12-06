@@ -35,11 +35,12 @@ class FakeEmbedder:
     """Deterministic unit vectors from the text's hash; records what it was asked for."""
 
     def __init__(self):
-        self.asked = []
+        self.asked, self.settings = [], []
         self.budget = types.SimpleNamespace(spent=0.0)
 
-    def vectors(self, texts):
+    def vectors(self, texts, setting_):
         self.asked.extend(texts)
+        self.settings.append(setting_)
         out = []
         for t in texts:
             if not t.strip():
@@ -64,7 +65,11 @@ class ValidationTest(unittest.TestCase):
             (("smoke", "no_such_slice", {}), {"role": "discovery"}),
             (("smoke", "smoke", {"unknown": 1}), {"role": "discovery"}),
             (("smoke", "smoke", {"space": "nomic-v1.5"}), {"role": "discovery"}),
+            (("smoke", "smoke", {"space": "qwen3-8b-1024"}), {"role": "discovery"}),
             (("smoke", "smoke", {"space": {"base": MODEL, "dimensions": 512}}), {"role": "discovery"}),
+            (("smoke", "smoke", {"space": {"dimensions": 8192}}), {"role": "discovery"}),
+            (("smoke", "smoke", {"space": {"dimensions": 16}}), {"role": "discovery"}),
+            (("smoke", "smoke", {"space": {"instruction": " "}}), {"role": "discovery"}),
             (("evaluate", "smoke", {}), {"role": "discovery"}),
             (("smoke", "smoke", {}), {"role": "evaluation"}),
         ]
@@ -123,6 +128,15 @@ class SmokeRunTest(unittest.TestCase):
         self.assertTrue(all(r["key"].startswith("composition/") for r in rows["compositions"]))
         self.assertNotIn("", embedder.asked)
         self.assertEqual(set(rows), {"compositions", "composition_members", "candidates"})
+
+    def test_settings_reach_the_embedder(self):
+        spec = {"instruction": "Retrieve passages telling the same story", "dimensions": 1024}
+        p = plan("smoke", "smoke", {"space": spec}, role="discovery")
+        embedder = FakeEmbedder()
+        execute(p, context(p, inputs(), embedder))
+        self.assertEqual({(s.instruction, s.dimensions) for s in embedder.settings}, {(spec["instruction"], 1024)})
+        self.assertNotEqual(fingerprint(p, inputs())[0],
+                            fingerprint(plan("smoke", "smoke", role="discovery"), inputs())[0])
 
     def test_reads_stay_in_the_slice(self):
         ctx = context(plan("smoke", "smoke", role="discovery"), inputs(), FakeEmbedder())

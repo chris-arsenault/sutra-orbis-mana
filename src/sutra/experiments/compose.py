@@ -8,7 +8,7 @@ from ..discovery import boundaries, metrics, recipe
 from . import common
 
 EXPERIMENT = "COMP-01"
-PARAMS = {"space": "qwen3-8b-1024", "segment": recipe.SEGMENT, "compose": recipe.COMPOSE}
+PARAMS = {"space": "qwen3-8b", "segment": recipe.SEGMENT, "compose": recipe.COMPOSE}
 SPACE_PARAMS = ("space",)
 
 

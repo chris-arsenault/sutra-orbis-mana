@@ -18,7 +18,7 @@ from ..discovery.contrast import summary
 from . import common
 
 EXPERIMENT = "DIFF-01"
-PARAMS = {"space": "qwen3-8b-1024", "narrative": recipe.NARRATIVE, "analogy": recipe.ANALOGY, "pairs": 20, "seed": 0}
+PARAMS = {"space": "qwen3-8b", "narrative": recipe.NARRATIVE, "analogy": recipe.ANALOGY, "pairs": 20, "seed": 0}
 SPACE_PARAMS = ("space",)
 
 

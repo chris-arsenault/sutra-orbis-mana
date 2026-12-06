@@ -9,7 +9,7 @@ from ..discovery import boundaries, recipe, signals
 from . import common
 
 EXPERIMENT = "SEG-01"
-PARAMS = {"space": "qwen3-8b-1024", "tolerance": 1, **recipe.SEGMENT}
+PARAMS = {"space": "qwen3-8b", "tolerance": 1, **recipe.SEGMENT}
 SPACE_PARAMS = ("space",)
 
 

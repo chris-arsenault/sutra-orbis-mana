@@ -8,7 +8,7 @@ from ..discovery import align, calibration, recipe
 from . import common
 
 EXPERIMENT = "RANK-01"
-PARAMS = {"space": "qwen3-8b-1024", "works": "other", "k": 10, **recipe.ALIGN}
+PARAMS = {"space": "qwen3-8b", "works": "other", "k": 10, **recipe.ALIGN}
 SPACE_PARAMS = ("space",)
 
 

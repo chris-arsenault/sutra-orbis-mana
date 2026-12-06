@@ -1,9 +1,19 @@
 """Qwen3-Embedding-8B vectors for Databricks jobs, paid once per text and spent under a limit.
 
-The corpus job's embed task and the experiment job embed through an Embedder. A text's vector is
-stored in enrichment.embeddings under the model and the text's SHA-256 (silver.units.input_sha for
-a passage), so a text is paid for once. Requests go to OpenRouter directly, at 1024 dimensions
-(sutra/embedding.py, OpenRouter).
+An embedding setting is the input instruction (none, or a task description in Qwen3's
+`Instruct: ...\\nQuery:` format) and the number of dimensions read. Vectors are requested and stored
+at the model's full 4096 dimensions, one row per text and instruction in enrichment.embeddings:
+the `model` column is the setting's STORED name, `qwen3-8b` without an instruction and
+`qwen3-8b:<digest>` with one. A setting with fewer dimensions reads the leading dimensions of the
+stored vector, renormalized: Qwen3-Embedding is trained so leading dimensions form a shorter
+embedding (Matryoshka representation learning), so comparing dimensions costs no extra requests.
+Each setting is its own space; vectors of different settings are never compared with one another.
+An asymmetric comparison is two settings, one per side, named by two parameters.
+
+The corpus job's embed task embeds the default setting; the experiment job embeds whatever
+settings its parameters name. A text's vector is stored under the text's SHA-256
+(silver.units.input_sha for a passage), so a text is paid for once per instruction. Requests go to
+OpenRouter directly (sutra/embedding.py, OpenRouter).
 
 Spend: before any request the estimated cost of every missing text must fit the run's max_usd and
 the UTC day's DAILY_LIMIT across everything already recorded; each round of requests is checked
@@ -12,16 +22,66 @@ again against what has actually been spent. Every stored vector records its toke
 
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+
+import numpy as np
 
 from .embedding import DAILY_LIMIT, SPACES, SpendRefused, estimate, groups, normalize, slices
 
-MODEL = "qwen3-8b-1024"
+MODEL = "qwen3-8b"
+FULL = SPACES[MODEL].dimensions
+# Qwen3-Embedding's smallest supported output dimension.
+MIN_DIMENSIONS = 32
 # The OpenRouter key: secret scope `sutra`, written by the operator, readable by the jobs identity.
 SECRET = ("sutra", "openrouter-api-key")
 
 
 def sha256(text):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Setting:
+    instruction: str | None = None
+    dimensions: int = FULL
+
+    @property
+    def stored(self):
+        """The enrichment.embeddings `model` of this setting's full-dimension vectors."""
+        return MODEL if self.instruction is None else f"{MODEL}:{sha256(self.instruction)[:16]}"
+
+    def prepare(self, text):
+        return f"Instruct: {self.instruction}\nQuery:{text}" if self.instruction else text
+
+    def read(self, vector):
+        """The setting's vector from a stored full-dimension one."""
+        vector = np.asarray(vector, "<f4")
+        return vector if self.dimensions == len(vector) else normalize(vector[: self.dimensions])
+
+    def describe(self):
+        return {"model": MODEL, "instruction": self.instruction, "dimensions": self.dimensions}
+
+
+DEFAULT = Setting()
+
+
+def setting(spec):
+    """The Setting an experiment parameter names: MODEL for the default (no instruction, full
+    dimensions), or {"instruction": text or null, "dimensions": n}."""
+    if spec == MODEL:
+        return DEFAULT
+    fields = set(spec) if isinstance(spec, dict) else None
+    if fields is None:
+        raise ValueError(f"Unknown embedding setting {spec!r}: name {MODEL!r} or give "
+                         '{"instruction": ..., "dimensions": ...}')
+    if extra := sorted(fields - {"instruction", "dimensions"}):
+        raise ValueError(f"Unknown embedding setting fields {extra}")
+    instruction, dimensions = spec.get("instruction"), spec.get("dimensions", FULL)
+    if instruction is not None and (not isinstance(instruction, str) or not instruction.strip()):
+        raise ValueError("An instruction is a non-empty string, or null for none")
+    if isinstance(dimensions, bool) or not isinstance(dimensions, int) or not MIN_DIMENSIONS <= dimensions <= FULL:
+        raise ValueError(f"Dimensions are an integer from {MIN_DIMENSIONS} to {FULL}")
+    return Setting(instruction, dimensions)
 
 
 class Budget:
@@ -40,37 +100,38 @@ class Budget:
 
 
 class Embedder:
-    """Vectors of texts through a store: store.known(shas) -> {sha: vector}; store.put(rows)."""
+    """Vectors of texts through a store: store.known(model, shas) -> {sha: vector}; store.put(rows)."""
 
     def __init__(self, store, budget, key, space=None):
         self.store, self.budget, self.key = store, budget, key
         self.space = space or SPACES[MODEL]
 
-    def missing(self, texts):
-        """{sha: text} of the distinct non-blank texts without a stored vector, and their estimated cost."""
+    def missing(self, texts, setting_=DEFAULT):
+        """{sha: text} of the distinct non-blank texts without a stored vector for the setting's
+        instruction, and their estimated cost."""
         wanted = {sha256(t): t for t in texts if t.strip()}
-        known = self.store.known(set(wanted))
+        known = self.store.known(setting_.stored, set(wanted))
         missing = {h: t for h, t in wanted.items() if h not in known}
-        tokens = sum(estimate(self.space.prepare(t)) for t in missing.values())
+        tokens = sum(estimate(setting_.prepare(t)) for t in missing.values())
         return missing, tokens * self.space.price / 1e6
 
-    def vectors(self, texts):
-        """Unit vectors of `texts` in order; blank texts are refused."""
+    def vectors(self, texts, setting_=DEFAULT):
+        """Unit vectors of `texts` in order under the setting; blank texts are refused."""
         if any(not t.strip() for t in texts):
             raise ValueError("Blank texts have no embedding")
-        missing, cost = self.missing(texts)
+        missing, cost = self.missing(texts, setting_)
         if missing:
-            self.budget.check(cost, f"{len(missing)} texts, about ${cost:.4f} on {MODEL}")
-            self.store.put(self._embed(missing))
-        stored = self.store.known({sha256(t) for t in texts})
-        return [stored[sha256(t)] for t in texts]
+            self.budget.check(cost, f"{len(missing)} texts, about ${cost:.4f} on {setting_.stored}")
+            self.store.put(self._embed(missing, setting_))
+        stored = self.store.known(setting_.stored, {sha256(t) for t in texts})
+        return [setting_.read(stored[sha256(t)]) for t in texts]
 
-    def _embed(self, missing):
+    def _embed(self, missing, setting_):
         space = self.space
         parts = []  # (sha, part, prepared text, length)
         for h, text in missing.items():
             for n, (lo, hi) in enumerate(slices(space, text)):
-                parts.append((h, n, space.prepare(text[lo:hi]), hi - lo))
+                parts.append((h, n, setting_.prepare(text[lo:hi]), hi - lo))
         pending = sorted(((p[:2], p[2]) for p in parts), key=lambda item: len(item[1]))
         batches = list(groups(pending, space.batch))
         found, tokens = {}, {}
@@ -102,8 +163,8 @@ class Embedder:
             vector = (found[mine[0][:2]] if len(mine) == 1
                       else normalize(sum(found[p[:2]] * p[3] for p in mine)))
             used = round(sum(tokens[p[:2]] for p in mine))
-            rows.append({"model": MODEL, "input_sha": h, "vector": vector.astype("<f4").tolist(), "parts": len(mine),
-                         "tokens": used, "usd": used * space.price / 1e6})
+            rows.append({"model": setting_.stored, "input_sha": h, "vector": vector.astype("<f4").tolist(),
+                         "parts": len(mine), "tokens": used, "usd": used * space.price / 1e6})
         return rows
 
     def key_embed(self, texts):
@@ -112,17 +173,17 @@ class Embedder:
 
 
 class TableStore:
-    """enrichment.embeddings of one model as an Embedder store, inside a Databricks job."""
+    """enrichment.embeddings as an Embedder store, inside a Databricks job."""
 
     def __init__(self, spark, catalog, job_run_id):
         self.spark, self.catalog, self.job_run_id = spark, catalog, job_run_id
         self.table = f"{catalog}.enrichment.embeddings"
 
-    def known(self, shas):
+    def known(self, model, shas):
         if not shas:
             return {}
         wanted = self.spark.createDataFrame([(h,) for h in sorted(shas)], "input_sha STRING")
-        rows = (self.spark.table(self.table).where(f"model = '{MODEL}'").join(wanted, "input_sha")
+        rows = (self.spark.table(self.table).where(f"model = '{model}'").join(wanted, "input_sha")
                 .select("input_sha", "vector").toArrow())
         vectors = rows.column("vector").combine_chunks()
         if not len(vectors):

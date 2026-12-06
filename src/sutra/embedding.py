@@ -25,7 +25,7 @@ from .corpus import digest
 from .spans import parts, span_text
 
 # Edit to switch the space the pipeline builds. Everything embedded under other spaces stays cached.
-ACTIVE = "qwen3-8b-1024"
+ACTIVE = "qwen3-8b"
 # Ceiling on recorded paid model calls (embedding and generation) per UTC day, in USD, whatever
 # limit a command passes.
 DAILY_LIMIT = 5.0
@@ -159,11 +159,11 @@ SPACES = {
     s.name: s
     for s in (
         LocalTEI(),
-        # $0.01 per 1M input tokens on OpenRouter, 2026-12-04; 32k-token context. Matryoshka
-        # dimensions: on `evaluate`, 1024 recovered within 0.03 of the full 4096 on every pair.
-        # Languages are those whose witnesses recover their English counterparts in `evaluate`
-        # (Pāli partially). Transliterated Akkadian did not; untested languages wait for a test.
-        OpenRouter("qwen3-8b-1024", "qwen/qwen3-embedding-8b", 0.01, 32_000, 1024,
+        # $0.01 per 1M input tokens on OpenRouter, 2026-12-04; 32k-token context; full 4096
+        # dimensions (sutra/embedder.py reads fewer as a setting). Languages are those whose
+        # witnesses recover their English counterparts in `evaluate` (Pāli partially).
+        # Transliterated Akkadian did not; untested languages wait for a test.
+        OpenRouter("qwen3-8b", "qwen/qwen3-embedding-8b", 0.01, 32_000, 4096,
                    ("en", "ar", "hbo", "grc", "pli")),
     )
 }

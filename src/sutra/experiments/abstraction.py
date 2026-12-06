@@ -15,7 +15,7 @@ from ..discovery.events import render
 from . import common
 
 EXPERIMENT = "REP-03"
-PARAMS = {"space": "qwen3-8b-1024", "min_events": 2}
+PARAMS = {"space": "qwen3-8b", "min_events": 2}
 SPACE_PARAMS = ("space",)
 
 

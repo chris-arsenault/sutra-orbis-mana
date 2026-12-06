@@ -8,7 +8,7 @@ from ..discovery import metrics, ranking, recipe
 from . import common
 
 EXPERIMENT = "ALIGN-01"
-PARAMS = {"space": "qwen3-8b-1024", "works": "other", "exhaustive_k": 0, "match_iou": 0.5, **recipe.ALIGN}
+PARAMS = {"space": "qwen3-8b", "works": "other", "exhaustive_k": 0, "match_iou": 0.5, **recipe.ALIGN}
 SPACE_PARAMS = ("space",)
 
 

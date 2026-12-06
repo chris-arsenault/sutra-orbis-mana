@@ -10,7 +10,7 @@ from ..discovery import metrics, recipe, views
 from . import common
 
 EXPERIMENT = "ALIGN-02"
-PARAMS = {"space": "qwen3-8b-1024", "works": "other", **recipe.ALIGN}
+PARAMS = {"space": "qwen3-8b", "works": "other", **recipe.ALIGN}
 SPACE_PARAMS = ("space",)
 
 
