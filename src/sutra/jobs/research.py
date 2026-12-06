@@ -66,7 +66,9 @@ def load_inputs(session, catalog, editions):
         return session.read.option("versionAsOf", versions[name]).table(f"{catalog}.{name}")
 
     def of(name, column="edition_id"):
-        return rows(table(name).where(table(name)[column].isin(list(editions))))
+        # Spark Connect resolves a column only against the DataFrame it came from.
+        frame = table(name)
+        return rows(frame.where(frame[column].isin(list(editions))))
 
     edition_rows = {r["id"]: r for r in of("silver.editions", "id")}
     units = {}

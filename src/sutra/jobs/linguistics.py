@@ -8,6 +8,7 @@ parse is skipped. Each parse is checked against the recording contract before it
 import json
 import os
 import tempfile
+import time
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +28,9 @@ def main():
     os.environ["HF_HOME"] = str(models / "huggingface")
     extractor = Stanza(model_dir=models / "stanza")
     parser_id, descriptor = parser(extractor)
+    import torch
+
+    print(f"{os.cpu_count()} CPUs, {torch.get_num_threads()} torch threads", flush=True)
     chosen = lake.quoted(args.editions)
 
     languages = {r.id: r.language for r in session.sql(
@@ -58,7 +62,12 @@ def main():
         digest = texts_sha(read_units)
         if stored.get((edition, name)) == (parser_id, digest):
             continue
+        started = time.monotonic()
         chains, mentions, events, statistics = read(read_units, extractor, recipe.ENTITIES["block_chars"])
+        seconds = time.monotonic() - started
+        words = sum(len(u["text"].split()) for u in read_units)
+        statistics = {**statistics, "seconds": round(seconds, 1), "words": words,
+                      "words_per_second": round(words / seconds, 1) if seconds else None}
         texts = {u["id"]: u["text"] for u in read_units} if name == "translation" else None
         check_parse(edition, units[edition], chains, mentions, events, texts)
         row = {"edition_id": edition, "layer": name, "parser": parser_id, "descriptor": descriptor,
