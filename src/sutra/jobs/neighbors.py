@@ -1,7 +1,7 @@
 """Exact top-k neighbors across traditions and works for every embedded unit (gold.neighbors).
 
-Corpus-wide, whatever editions the run selects: a changed edition can change any unit's
-neighbors. Only queries whose edition's vectors changed, or whose stored neighbors did, are
+Over the whole initial set (sutra/initial.py), whatever editions the run selects: a changed
+edition can change any unit's neighbors. Only queries whose edition's vectors changed, or whose stored neighbors did, are
 recomputed (sutra/neighbors.py). With nothing changed, nothing is written.
 """
 
@@ -11,6 +11,7 @@ import numpy as np
 
 from .. import lake
 from ..embedder import MODEL
+from ..initial import INITIAL
 from ..neighbors import NEIGHBORS, Space, update
 from .common import arguments, spark
 
@@ -22,6 +23,7 @@ def vectors(session, catalog):
         FROM {catalog}.silver.units u
         JOIN {catalog}.silver.editions e ON e.id = u.edition_id
         JOIN {catalog}.enrichment.embeddings v ON v.input_sha = u.input_sha AND v.model = '{MODEL}'
+        WHERE u.edition_id IN ({lake.quoted(sorted(INITIAL))})
         ORDER BY u.edition_id, u.pos""").toArrow()
     vector = table.column("vector").combine_chunks()
     dimensions = len(vector[0]) if len(vector) else 0

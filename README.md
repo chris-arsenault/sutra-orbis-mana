@@ -103,7 +103,7 @@ Run `make evaluate` to measure how well the active space recovers the same nativ
 
 The Databricks application is described in [docs/design/databricks-application.md](docs/design/databricks-application.md). The **Lakehouse** workflow tests the library, applies `infrastructure/lakehouse` (catalog `sutra`, volumes, grants, SQL warehouse), applies the table migrations in `migrations/` with `alembic upgrade head` when a push changes them or the workflow is started by hand, and deploys the bundle in `databricks.yml`. A schema change is a new Alembic revision; `.venv/bin/alembic upgrade head --sql` prints its SQL without connecting. Deployment never starts a run.
 
-The `corpus` job takes `editions` (comma-separated IDs; empty selects every edition), `refresh` and `max_usd`. Each task skips inputs that have not changed:
+The jobs build only the initial edition set in `src/sutra/initial.py`: development and held-out works across traditions, 53 of the registered editions. The `corpus` job takes `editions` (comma-separated IDs of that set; empty selects all of it; any other edition is refused), `refresh` and `max_usd`. Slices (`src/sutra/slices.py`) lie inside the set: `dev` is its development works and `holdout` its held-out works. Each task skips inputs that have not changed:
 
 | Task | Writes |
 | --- | --- |

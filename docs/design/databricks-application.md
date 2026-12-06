@@ -12,11 +12,11 @@ Sutra Orbis Mana keeps its data in Unity Catalog managed Delta tables and tracks
 
 ### Expected write-side cost
 
-Prices: AWS Premium, US West (Oregon), from Databricks' pricing data on 2026-12-05. Serverless jobs cost $0.35/DBU. Serverless notebooks cost $0.75/DBU. Serverless bills with a one-minute minimum and does not bill VM startup. Corpus volume: 645,401 passages and 62.6M characters, 25.7M of them English. Embedding inputs are about 35M tokens. That figure use the legacy run's measured tokens per character for six languages and assume similar ratios for the rest.
+Prices: AWS Premium, US West (Oregon), from Databricks' pricing data on 2026-12-05. Serverless jobs cost $0.35/DBU. Serverless notebooks cost $0.75/DBU. Serverless bills with a one-minute minimum and does not bill VM startup. The jobs build only the initial edition set in `src/sutra/initial.py`: 53 editions, 38,107 passages and 6.4M characters, 5.9% of the 645,401 registered passages. The research may not yield usable results, so the corpus grows only as far as the explorations need, by a reviewed change to that set. At the legacy run's measured 0.56 tokens per character, one embedding setting over the initial set is about 3.6M tokens, about $0.04.
 
 | Work | Basis | Estimate |
 | --- | --- | --- |
-| Embed the corpus with Qwen3-Embedding-8B | ~35M tokens at OpenRouter's $0.01/M, called from the job | About $0.35, plus the job's compute |
+| Embed the initial set with Qwen3-Embedding-8B | ~3.6M tokens per embedding setting at OpenRouter's $0.01/M, called from the job | About $0.04 per setting, plus the job's compute |
 | Translate non-English text | Claude in Claude Code on the researcher's subscription. Upper bound if every non-English edition is translated: ~31M input and ~12M output tokens | No per-token charge; limited by subscription usage |
 | Stanza parses | Not estimated: the editions, the Stanza processors and the translation coverage are not chosen | Measured on a slice first |
 | Neighbors | Not estimated: depends on how many units are embedded and the vector dimensions | Measured on a slice first |
@@ -62,12 +62,12 @@ The source registry in code owns edition identity, reference numbering and right
 
 ### Corpus build
 
-The Lakeflow Job `corpus` runs on demand. Parameters choose the editions; empty selects every edition.
+The Lakeflow Job `corpus` runs on demand. Parameters choose editions of the initial set; empty selects the whole initial set, and an edition outside it is refused before any work.
 
-1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash. 336 of the 503 editions have no pinned checksum; their URL's first download is recorded in `bronze.artifacts` and stays the snapshot until a run sets `refresh`.
+1. `acquire`: download each pinned artifact missing from the volume, verify its SHA-256 and store it under that hash. An edition without a pinned checksum keeps its URL's first download, recorded in `bronze.artifacts`, as the snapshot until a run sets `refresh`.
 2. `parse`: run each source module over its artifact and replace that edition's rows in `silver` (`replaceWhere` by edition). Inventory checks fail the task on a violation: counts, unique native references, alignment endpoints. Rebuild `witness_alignments` for affected witness groups.
 3. `embed`: estimate the tokens and cost of the passage texts in the model's languages that have no vector. With the job parameter `max_usd` at 0, the default, report the estimate and embed nothing. Otherwise stop before any request if the estimate exceeds `max_usd` or the daily limit, then embed and `MERGE` the vectors. Each text is paid for once.
-4. `neighbors`: exact top-3 cosine neighbors across traditions and works, by NumPy block products, recomputed only for queries whose edition's vectors or stored neighbors changed. Corpus-wide, whatever the run's editions.
+4. `neighbors`: exact top-3 cosine neighbors across traditions and works, by NumPy block products, recomputed only for queries whose edition's vectors or stored neighbors changed. Over the whole initial set, whatever the run's editions.
 5. `load_translations`: validate the batch files in `translation_inbox` and `MERGE` them into `enrichment.translations`. A batch loads whole or not at all: each row must match a current unit's input hash, and a passage already translated by that translator is skipped when identical and rejected when different. Loaded files move to `translation_inbox/loaded/`; a rejected file stays and fails the task after the others load.
 6. `linguistics`: Stanza participants and events for English editions, and for other editions through their Claude translation once every passage has one. Chains join across an edition's blocks, so the edition is the unit of reuse: an edition is reparsed when its texts or the parser (Stanza versions, settings, extraction code) change. Each parse passes the recording contract's participant and event checks before it is written. Porting to aligned originals belongs to the experiments.
 
@@ -196,6 +196,6 @@ Pure functions take rows and arrays and return rows. Unit tests run them locally
 - The reader Lambda can call the workspace's Unity Catalog API from the Ahara VPC: NAT or egress path.
 - Standard performance mode DBU use per task on the dev slice.
 - The `linguistics` environment installs CPU PyTorch through `--extra-index-url` on whichever CPU architecture serverless assigns, and the task can download Stanza and Hugging Face models (the workspace's serverless network policy decides egress).
-- `toArrow()` on serverless Spark Connect for the vector columns, and memory for the full-corpus vector matrix in one task (645,401 × 1024 float32 is 2.6 GB).
+- `toArrow()` on serverless Spark Connect for the vector columns, and memory for the initial set's vector matrix in one task.
 - `mlflow.data.load_delta` with an explicit table version on serverless, where Spark Connect has no JVM access.
 - The smallest neighbor depth k whose candidate union, reranked, matches an exact scan for sampled range queries on the dev slice. The graph shows 3 neighbors; k only needs to be larger if range ranking requires it.

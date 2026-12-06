@@ -4,6 +4,8 @@
 
 The application runs on Databricks as designed in [docs/design/databricks-application.md](docs/design/databricks-application.md). Corpus builds and research are batch serverless jobs that the researcher starts; they write managed Delta tables in the one catalog, `sutra`, and track runs in MLflow. Reading uses no Databricks compute and nothing that bills while idle: an Ahara static site and Lambda read the tables through Unity Catalog credential vending. There is one environment.
 
+The research may not yield usable results, so the corpus is built and embedded only as far as the explorations need: the jobs load, parse and embed only the initial edition set in `src/sutra/initial.py`. Do not propose loading or embedding the whole corpus; the set grows only by a change the user approves.
+
 Do not start a billable job run, embedding or model call without the user's go-ahead for that run. Embeddings use Qwen3-Embedding-8B through OpenRouter; paid embedding runs only under an explicit spend limit, and the local `DAILY_LIMIT` is not raised or bypassed. Claude translates in Claude Code sessions on the user's subscription; there is no paid translation API.
 
 The local SQLite pipeline, experiment harness and server are being replaced. Delete each piece in the change whose Databricks replacement keeps its protections (validation before compute, fingerprint reuse, slice limits, the output contract, durable per-run outputs with failures recorded, the spend limit, evaluation isolation), and not before. Delete superseded documents rather than keeping them.
@@ -17,6 +19,7 @@ The application finds and presents computed comparisons between historical relig
 | Location | Responsibility |
 | --- | --- |
 | `src/sutra/sources/<source>.py`, `source.py`, `parsers/` | One file per upstream source: editions, pinned artifacts, extraction and cleaning rules, inventory, windows, alignment |
+| `src/sutra/initial.py` | The initial edition set: the only editions the jobs build, split into development and held-out works |
 | `src/sutra/editions.py`, `lake.py`, `jobs/` | Databricks application: one edition's artifact to silver rows; row writes into the managed Delta tables; job tasks run as wheel entry points ([design](docs/design/databricks-application.md)) |
 | `src/sutra/embedder.py`, `neighbors.py`, `linguistics.py`, `translation_batches.py`, `translation.md`, `uc.py`, `tools/` | Corpus enrichment: paid-once embedding under `max_usd` and the daily limit; exact incremental neighbors; parse scope and reuse; translation instructions and batch checks; DuckDB reads through credential vending and the translation session tool |
 | `migrations/` | Alembic revisions: every table schema and schema change, applied by the deploy |

@@ -13,6 +13,7 @@ resources:
       tags:
         project: sutra-orbis-mana
       parameters:
+        # Comma-separated editions of the initial set (src/sutra/initial.py); empty selects all of it.
         - name: editions
           default: ""
         - name: refresh

@@ -6,9 +6,30 @@ from datetime import date
 
 import numpy as np
 
+from sutra.initial import HELD_OUT, INITIAL
+from sutra.jobs.common import selection
 from sutra.linguistics import layer, texts_sha
 from sutra.neighbors import Space, update
+from sutra.slices import SLICES
 from sutra.translation_batches import check, instructions_version, parse_lines
+
+
+class InitialSetTest(unittest.TestCase):
+    def test_no_selection_is_the_initial_set(self):
+        self.assertEqual(selection(""), sorted(INITIAL))
+        self.assertEqual(selection(" dao, gen-jps "), ["dao", "gen-jps"])
+
+    def test_editions_outside_the_initial_set_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "Not in the initial set.*mahabharata"):
+            selection("dao,mahabharata")
+        with self.assertRaisesRegex(ValueError, "Unknown editions: no-such"):
+            selection("no-such")
+
+    def test_slices_stay_inside_the_initial_set(self):
+        for s in SLICES.values():
+            self.assertLessEqual(set(s.editions), INITIAL)
+            if s.role != "holdout":
+                self.assertFalse(set(s.editions) & set(HELD_OUT))
 
 
 def unit_vector(*values):
