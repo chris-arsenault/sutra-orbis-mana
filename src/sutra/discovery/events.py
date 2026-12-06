@@ -141,6 +141,31 @@ def extract(sentences, chain_at=None):
     return out
 
 
+def is_epithet_verb(event):
+    """True when a predicate looks like a Title-Cased verb embedded inside a mythic epithet
+    (e.g. 'Borne' in 'She Who Has Borne Children' or 'Begotten' in 'He Who Has Begotten Sons')."""
+    txt = event.get("text") or ""
+    if not txt or not txt[0].isupper():
+        return False
+    # Sentence-initial capitalized verbs are normal imperatives/starts; embedded title-case verbs
+    # have a non-zero offset and a Title-Cased subject or object like 'She Who Has Borne Children'.
+    if event.get("start", 0) == 0:
+        return False
+    return event["features"].get("verb_form") == "Part" or any(
+        a.get("text", "")[:1].isupper() and a["role"] in ("subj", "obj") for a in event.get("args", ())
+    )
+
+
+def actions(events):
+    """Non-copula verbal action events, filtering out Title-Cased verbs inside mythic epithets."""
+    return [e for e in events if not e["features"].get("copula") and not is_epithet_verb(e)]
+
+
+def states(events):
+    """Descriptive copular state predicates (e.g. 'Noah was righteous', 'the earth was corrupt')."""
+    return [e for e in events if e["features"].get("copula")]
+
+
 def slots(event, roles):
     """(chain, (lemma, role)) for each argument in `roles` linked to a participant chain: the
     protagonist slots narrative chains count."""

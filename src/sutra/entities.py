@@ -125,9 +125,88 @@ def _locate(block, start, stop):
     return None
 
 
-def _names(start, stop, proper, text):
-    """The lower-cased proper-noun words inside [start, stop), or '' when there are none."""
-    return " ".join(text[a:b].lower() for a, b in proper if start <= a and b <= stop)
+def _span_words(start, stop, sentences):
+    """Words of the sentence covering [start, stop), or []."""
+    for s in sentences:
+        if s and s[0]["start"] <= start and stop <= s[-1]["end"]:
+            return [w for w in s if start <= w["start"] and w["end"] <= stop]
+    return []
+
+
+def _mention_head(start, stop, sentences):
+    """Syntactic head word of [start, stop) from the UD parse, plus its proper compound/flat tokens."""
+    ws = _span_words(start, stop, sentences)
+    if not ws:
+        return None, []
+    ids = {w["id"] for w in ws}
+    roots = [w for w in ws if w["head"] not in ids]
+    head = roots[0] if roots else ws[-1]
+    if head["upos"] == "PROPN":
+        # Collect head plus direct compound/flat PROPN dependents (e.g. "Āḷāra Kālāma", "Mount Nimuš")
+        part_ids = {head["id"]}
+        changed = True
+        while changed:
+            changed = False
+            for w in ws:
+                if w["id"] not in part_ids and w["head"] in part_ids and w["upos"] == "PROPN" and w["deprel"] in ("flat", "compound", "fixed"):
+                    part_ids.add(w["id"])
+                    changed = True
+        parts = [w for w in ws if w["id"] in part_ids]
+        return head, parts
+    return head, []
+
+
+_PROPN_STOP = frozenset({
+    "i", "me", "my", "mine", "myself", "we", "us", "our", "he", "him", "his",
+    "she", "her", "it", "its", "they", "them", "their", "you", "your", "ye",
+    "thou", "thee", "thy", "thine", "who", "whom", "whose", "which", "that",
+    "this", "these", "those", "all", "one", "son", "sons", "daughter", "daughters",
+    "father", "mother", "brother", "brothers", "king", "prince", "queen", "chief",
+    "hero", "saint", "man", "men", "away", "driver", "guru", "slayer", "reposeful",
+})
+
+
+def _names(start, stop, proper, text, sentences=None):
+    """Canonical proper-noun head key of [start, stop), or '' when the mention's head is not PROPN.
+
+    Using the syntactic head prevents nested modifiers like 'the sons of God' or 'the mountains of
+    Ararat' from inheriting 'god' or 'ararat' and falsely merging with those entities.
+    """
+    if sentences:
+        head, parts = _mention_head(start, stop, sentences)
+        if head is not None:
+            if head["upos"] != "PROPN":
+                return ""
+            key = " ".join(w["text"].lower() for w in parts)
+            return "" if key in _PROPN_STOP else key
+    key = " ".join(text[a:b].lower() for a, b in proper if start <= a and b <= stop)
+    return "" if key in _PROPN_STOP else key
+
+
+_COMMON_STOP = frozenset({
+    "day", "days", "time", "times", "year", "years", "month", "months", "way", "ways",
+    "thing", "things", "place", "places", "one", "ones", "man", "men", "woman", "women",
+    "people", "person", "hand", "hands", "face", "heart", "mouth", "eye", "eyes", "foot",
+    "feet", "head", "word", "words", "name", "names", "voice", "side", "end", "part",
+    "son", "sons", "daughter", "daughters", "child", "children", "father", "mother",
+    "brother", "brothers", "wife", "wives", "servant", "kind", "sort", "rest", "good",
+})
+
+
+def _common_key(start, stop, text, sentences):
+    """Definite common-noun head key (e.g. 'the ark' -> 'ark') for cross-block linking of recurring objects."""
+    if not sentences:
+        return ""
+    span_txt = text[start:stop].strip().lower()
+    if not span_txt.startswith("the "):
+        return ""
+    head, _ = _mention_head(start, stop, sentences)
+    if head is None or head["upos"] != "NOUN":
+        return ""
+    lemma = (head.get("lemma") or head["text"]).lower()
+    if len(lemma) < 3 or lemma in _COMMON_STOP:
+        return ""
+    return lemma
 
 
 def read(units, annotator, max_chars):
@@ -149,7 +228,7 @@ def read(units, annotator, max_chars):
         groups += [[(a, b)] for (a, b), t in entity_types.items() if t not in QUANTITIES
                    and not any(a <= c and d <= b or c <= a and b <= d for c, d in covered)]
         for chain in groups:
-            mentions, names, types, located = [], Counter(), Counter(), []
+            mentions, names, types, located, commons = [], Counter(), Counter(), [], Counter()
             for a, z in chain:
                 where = _locate(block, a, z)
                 if not where:
@@ -160,14 +239,18 @@ def read(units, annotator, max_chars):
                 kind = next((t for (c, d), t in entity_types.items() if t not in QUANTITIES and a <= c and d <= z), None)
                 mentions.append((unit, s, e, text[a:z], kind))
                 located.append((a, z))
-                if key := _names(a, z, found["proper"], text):
+                if key := _names(a, z, found["proper"], text, found.get("sentences")):
                     names[key] += 1
+                elif ckey := _common_key(a, z, text, found.get("sentences")):
+                    commons[ckey] += 1
                 if kind:
                     types[kind] += 1
             if mentions:
-                local.append((len(local), mentions, names, types))
+                local.append((len(local), mentions, names, types, commons, b))
                 spans.append((b, located))
-    # Chains of different blocks that share a proper name are one participant.
+    # Chains of different blocks that share a canonical proper-noun head are one participant.
+    # Recurring definite common-noun objects (e.g. 'the ark', 'the earth', >=2 mentions in a block)
+    # also link across blocks of the same edition when they carry no proper name.
     parent = list(range(len(local)))
 
     def find(i):
@@ -176,17 +259,35 @@ def read(units, annotator, max_chars):
             i = parent[i]
         return i
 
-    by_name, linked = {}, defaultdict(set)
-    for i, _, names, _ in local:
-        for name in names:
-            if name in by_name:
-                a, b = find(i), find(by_name[name])
-                if a != b:
-                    parent[a] = b
-                linked[name].add(i)
-                linked[name].add(by_name[name])
-            else:
-                by_name[name] = i
+    by_name, by_common, linked = {}, {}, defaultdict(set)
+    for i, _, names, _, commons, blk in local:
+        if names:
+            # Link cross-block ONLY on the chain's dominant proper name (>= 50% of its proper-head
+            # mentions) so a single noisy coref attachment inside one block cannot transitively
+            # snowball distinct characters (e.g. Arjuna + Krishna, or Gilgamesh + Enkidu).
+            total_n = sum(names.values())
+            top_name, top_cnt = names.most_common(1)[0]
+            if top_cnt / total_n >= 0.5:
+                if top_name in by_name:
+                    a, b = find(i), find(by_name[top_name])
+                    if a != b:
+                        parent[a] = b
+                    linked[top_name].add(i)
+                    linked[top_name].add(by_name[top_name])
+                else:
+                    by_name[top_name] = i
+        elif commons:
+            top_c, top_n = commons.most_common(1)[0]
+            if top_n >= 2:
+                ck = f"the {top_c}"
+                if ck in by_common and by_common[ck][1] != blk:
+                    a, b = find(i), find(by_common[ck][0])
+                    if a != b:
+                        parent[a] = b
+                    linked[ck].add(i)
+                    linked[ck].add(by_common[ck][0])
+                elif ck not in by_common:
+                    by_common[ck] = (i, blk)
     groups = defaultdict(list)
     for i, *_ in local:
         groups[find(i)].append(i)
@@ -196,7 +297,7 @@ def read(units, annotator, max_chars):
     for cid, members in enumerate(order, 1):
         names, types, texts_ = Counter(), Counter(), Counter()
         for i in members:
-            _, ms, n, t = local[i]
+            _, ms, n, t, _, _ = local[i]
             names.update(n)
             types.update(t)
             texts_.update(m[3] for m in ms)
