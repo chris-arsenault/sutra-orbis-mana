@@ -3,21 +3,24 @@ fixed syntactic-head entity linking, epithet-verb filtering, and discrete actor 
 
 import unittest
 
+import numpy as np
+
 from . import analysis_units, entities
-from .discovery import actors, discourse, events
+from .discovery import actors, discourse, dossier, events
 from .test_events import sentence
 
 
 class AnalysisUnitsTests(unittest.TestCase):
     def test_clean_text_strips_brackets_footnotes_and_hyphen_wraps(self):
-        raw = "Insubor-\ndinate (but) [I] walked to husband.50 and (2)Words of G-d, Nu,(8) […] …"
+        raw = "Insubor-\ndinate (but) [I] walked | to husband.50 and (2)Words of G-d and L-rd, Nu,(8) […] …"
         cleaned = analysis_units.clean_text(raw)
         self.assertIn("Insubordinate", cleaned)
         self.assertIn("but I walked to husband.", cleaned)
+        self.assertNotIn("|", cleaned)
         self.assertNotIn("husband.50", cleaned)
         self.assertNotIn("(2)", cleaned)
         self.assertNotIn("(8)", cleaned)
-        self.assertIn("God", cleaned)
+        self.assertIn("God and Lord", cleaned)
         self.assertNotIn("…", cleaned)
 
     def test_quarantines_headings_notes_and_lacuna_fragments(self):
@@ -197,6 +200,50 @@ class EntitiesAndActorsTests(unittest.TestCase):
         self.assertEqual(cmp["shared_concepts"], ["pain", "refuge"])
         self.assertEqual(cmp["left_only_concepts"], ["safe"])
         self.assertEqual(cmp["right_only_concepts"], ["quiet"])
+
+
+class DossierPipelineTests(unittest.TestCase):
+    def test_short_begot_genealogy_is_classified_as_catalogue(self):
+        matt1 = [
+            {"edition_id": "m", "ref_span": "1:2", "text": "Abraham begot Isaac. And Isaac begot Jacob. And Jacob begot Judas and his brethren."},
+            {"edition_id": "m", "ref_span": "1:3", "text": "And Judas begot Phares and Zara of Thamar. And Phares begot Esron. And Esron begot Aram."},
+            {"edition_id": "m", "ref_span": "1:4", "text": "And Aram begot Aminadab. And Aminadab begot Naasson. And Naasson begot Salmon."},
+            {"edition_id": "m", "ref_span": "1:5", "text": "And Salmon begot Booz of Rahab. And Booz begot Obed of Ruth. And Obed begot Jesse."},
+            {"edition_id": "m", "ref_span": "1:6", "text": "And Jesse begot David the king. And David the king begot Solomon."},
+        ]
+        self.assertEqual(discourse.profile_spans(matt1, window=5)[0]["mode"], "catalogue")
+
+    def test_king_succession_list_is_classified_as_catalogue(self):
+        kings = [
+            {"edition_id": "g", "ref_span": str(i), "text": f"And King{i} died, and Ruler{i} the son of Lord{i} of City{i} reigned in his stead."}
+            for i in range(6)
+        ]
+        self.assertEqual(discourse.profile_spans(kings, window=5)[0]["mode"], "catalogue")
+
+    def test_prepare_stream_and_story_discovery_end_to_end_on_synthetic_works(self):
+        rng = np.random.default_rng(0)
+        topic_a = rng.normal(size=32).astype(np.float32)
+        topic_b = rng.normal(size=32).astype(np.float32)
+        topic_c = rng.normal(size=32).astype(np.float32)
+
+        def make_work(ed, trad, topics_seq):
+            raw, vecs = [], {}
+            for idx, (tvec, phrase) in enumerate(topics_seq):
+                uid = f"{ed}_{idx}"
+                raw.append({"id": uid, "pos": idx, "section": "1", "ref": str(idx + 1), "text": f"Then the hero walked across the valley and saw the {phrase} rise above the waters."})
+                v = tvec + 0.05 * rng.normal(size=32).astype(np.float32)
+                vecs[uid] = v / np.linalg.norm(v)
+            return dossier.prepare_stream(ed, trad, [(ed, raw)], vecs)
+
+        s1 = make_work("w1", "TraditionA", [(topic_a, "flood")] * 8 + [(topic_b, "mountain")] * 8)
+        s2 = make_work("w2", "TraditionB", [(topic_c, "desert")] * 8 + [(topic_a, "flood")] * 8)
+        self.assertGreaterEqual(len(s1["stories"]), 2)
+        self.assertGreaterEqual(len(s2["stories"]), 2)
+        hits = dossier.discover_story_matches({"w1": s1, "w2": s2})
+        self.assertEqual(len(hits), 1)
+        # Flood story in w1 (units 1..8) should match flood story in w2 (units 9..16)
+        self.assertIn("1..", hits[0]["left_span"] + hits[0]["right_span"])
+        self.assertIn("..16", hits[0]["left_span"] + hits[0]["right_span"])
 
 
 if __name__ == "__main__":

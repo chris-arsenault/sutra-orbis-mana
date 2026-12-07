@@ -42,6 +42,7 @@ _NUM_ENUM = frozenset({
     "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
     "hundred", "thousand", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
     "cubit", "cubits", "years", "months", "days", "begat", "begot", "generations", "sons", "daughters",
+    "reigned", "stead", "successor", "dynasty", "families", "clans", "tribes",
 })
 _GNOMIC_RE = re.compile(
     r"\b(?:he who|she who|one who|they who|those who|whoever|whosoever|someone who|"
@@ -88,7 +89,8 @@ def profile_unit(text: str) -> dict[str, float]:
     injunction = min(1.0, ((ob_cnt + 2 * imp_hits) / n) * 14.0 + min(0.25, (sec_cnt / n) * 3.0))
 
     # Catalogue / genealogy lexical density (numbers, ordinals, begat/years/cubits)
-    num_cnt = sum(1 for w in low if w in _NUM_ENUM) + len(re.findall(r"\b\d+\b", text))
+    begat_cnt = sum(1 for w in low if w in {"begat", "begot"})
+    num_cnt = sum(1 for w in low if w in _NUM_ENUM) + len(re.findall(r"\b\d+\b", text)) + 2 * begat_cnt
     catalogue_lex = min(1.0, (num_cnt / n) * 9.0)
 
     # First-person / invocation density
@@ -143,7 +145,23 @@ def span_repetition(texts: list[str]) -> float:
         if a or b:
             adj.append(len(a & b) / max(len(a | b), 1))
     adj_mean = sum(adj) / len(adj) if adj else 0.0
-    return round(min(1.0, (repeated / total_unique) * 1.4 + adj_mean * 1.5), 3)
+    # Also detect king-list / succession skeletons ("X died, and Y reigned in his stead")
+    # where proper names change every line but short boilerplate bigrams/trigrams repeat heavily.
+    unit_bigrams = []
+    for t in texts:
+        ws = [w.lower() for w in _WORD.findall(t)]
+        bgs = set(itertools.pairwise(ws)) if len(ws) >= 2 else set()
+        unit_bigrams.append(bgs)
+    bg_counts: Counter[tuple[str, str]] = Counter()
+    for bgs in unit_bigrams:
+        bg_counts.update(bgs)
+    # Count unigrams of genealogy markers ("begat"/"begot") and bigrams appearing in >= 60% of units
+    thresh = max(3, int(len(texts) * 0.6))
+    frame_bgs = sum(1 for _, c in bg_counts.items() if c >= thresh)
+    begat_units = sum(1 for t in texts if re.search(r"\b(?:begat|begot)\b", t, re.IGNORECASE))
+    begat_bonus = 0.45 if begat_units >= max(2, int(len(texts) * 0.5)) else 0.0
+    frame_bonus = min(0.45, frame_bgs * 0.09) + begat_bonus
+    return round(min(1.0, (repeated / total_unique) * 1.4 + adj_mean * 1.5 + frame_bonus), 3)
 
 
 def classify_mode(features: dict[str, float]) -> str:

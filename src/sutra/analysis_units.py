@@ -70,8 +70,12 @@ def clean_text(text: str) -> str:
     # Strip inline footnote superscripts glued to punctuation ("husband.50") or before words ("(2)Words")
     s = _INLINE_FOOTNOTE.sub(r"\1", s)
     s = _INLINE_PAREN_NOTE.sub("", s)
-    # Normalize orthographic censorship ("G-d" -> "God") so parsers/tokenizers don't split it
+    # Strip poetic caesura vertical bars (e.g. Poetic Edda "The land is holy | that lies hard by")
+    s = re.sub(r"\s*\|\s*", " ", s)
+    # Normalize orthographic censorship ("G-d" -> "God", "L-rd" -> "Lord") so parsers don't split them
     s = re.sub(r"\bG-d\b", "God", s)
+    s = re.sub(r"\bL-rd\b", "Lord", s)
+    s = re.sub(r"\bL-RD\b", "LORD", s)
     # Collapse spaces within each paragraph, preserving double-newline paragraph breaks
     paras = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n\s*\n+", s)]
     return "\n\n".join(p for p in paras if p)
