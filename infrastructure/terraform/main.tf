@@ -156,8 +156,7 @@ module "api" {
       ephemeral_storage              = 1024
       reserved_concurrent_executions = 2
       routes = [
-        { priority = 420, paths = ["/api/health", "/health"], methods = ["GET", "HEAD"], authenticated = false },
-        { priority = 421, paths = ["/api/*", "/source"], methods = ["GET", "HEAD", "OPTIONS"], authenticated = false },
+        { priority = 420, paths = ["/*"], authenticated = false },
       ]
     }
   }
