@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type Lineage, type Selection, type Unit, useResource } from "../data/api";
+import { API_ORIGIN, type Lineage, type Selection, type Unit, useResource } from "../data/api";
 
 export function PassageText({ unit }: { unit: Unit }) {
   if (!unit.text && /^Scan \d+$/.test(unit.ref))
@@ -8,7 +8,7 @@ export function PassageText({ unit }: { unit: Unit }) {
       <a
         target="_blank"
         rel="noreferrer"
-        href={"/source?edition=" + encodeURIComponent(unit.edition_id) + "#page=" + (unit.pos + 1)}
+        href={API_ORIGIN + "/source?edition=" + encodeURIComponent(unit.edition_id) + "#page=" + (unit.pos + 1)}
       >
         View manuscript image {unit.pos + 1}
       </a>
@@ -66,7 +66,7 @@ export function Source({ s }: { s: Selection }) {
       <p>{s.edition.rights}</p>
       <p className="hash">SHA-256 {s.edition.digest}</p>
       <a
-        href={"/source?edition=" + encodeURIComponent(s.edition.id)}
+        href={API_ORIGIN + "/source?edition=" + encodeURIComponent(s.edition.id)}
         target="_blank"
         rel="noreferrer"
       >

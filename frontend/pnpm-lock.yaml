@@ -34,8 +34,8 @@ importers:
         version: 19.3.1(react@19.3.1)
     devDependencies:
       '@ahara/standards':
-        specifier: file:../../ahara-standards
-        version: file:../../ahara-standards
+        specifier: github:chris-arsenault/ahara-standards
+        version: https://codeload.github.com/chris-arsenault/ahara-standards/tar.gz/30e038a09b01c8f72e509e3fb1e7aa76003cda3a
       '@eslint/js':
         specifier: ^9.39.0
         version: 9.39.5
@@ -84,8 +84,9 @@ importers:
 
 packages:
 
-  '@ahara/standards@file:../../ahara-standards':
-    resolution: {directory: ../../ahara-standards, type: directory}
+  '@ahara/standards@https://codeload.github.com/chris-arsenault/ahara-standards/tar.gz/30e038a09b01c8f72e509e3fb1e7aa76003cda3a':
+    resolution: {tarball: https://codeload.github.com/chris-arsenault/ahara-standards/tar.gz/30e038a09b01c8f72e509e3fb1e7aa76003cda3a}
+    version: 0.1.0
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1558,7 +1559,7 @@ packages:
 
 snapshots:
 
-  '@ahara/standards@file:../../ahara-standards': {}
+  '@ahara/standards@https://codeload.github.com/chris-arsenault/ahara-standards/tar.gz/30e038a09b01c8f72e509e3fb1e7aa76003cda3a': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

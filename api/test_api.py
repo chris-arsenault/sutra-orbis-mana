@@ -1,0 +1,251 @@
+"""Unit tests for the Databricks-backed reader API (offline in-memory DuckDB fixtures)."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import duckdb
+
+from api.handler import lambda_handler
+from api.routes import dispatch
+from api.store import ReaderStore
+
+
+def _make_fixture_store(tmp: Path) -> ReaderStore:
+    db_path = tmp / "cache.duckdb"
+    con = duckdb.connect(str(db_path))
+    con.execute("""
+        CREATE TABLE silver_editions (
+            id VARCHAR, work VARCHAR, tradition VARCHAR, family VARCHAR, edition VARCHAR,
+            language VARCHAR, status VARCHAR, rights VARCHAR, url VARCHAR, params VARCHAR,
+            pinned_sha256 VARCHAR, artifact_sha256 VARCHAR, source VARCHAR, source_code_sha VARCHAR,
+            alignment_key VARCHAR, inventory_records INT, units INT, readable_units INT,
+            sections INT, gaps VARCHAR, parsed_at VARCHAR, job_run_id BIGINT
+        )
+    """)
+    con.execute("""
+        INSERT INTO silver_editions VALUES
+        ('gen-jps', 'Genesis', 'Judaism', 'Torah', 'JPS 1917', 'English', 'complete', 'Public domain',
+         'https://example.org/gen', '{}', 'abc', 'sha-gen', 'jps', 'code1', 'gen', 2, 2, 2, 1, NULL, '2026-12-06', 101),
+        ('prose-edda', 'Prose Edda', 'Norse', 'Eddas', 'Brodeur 1916', 'English', 'complete', 'Public domain',
+         'https://example.org/edda', '{}', 'def', 'sha-edda', 'edda', 'code2', NULL, 2, 2, 2, 1, NULL, '2026-12-06', 101)
+    """)
+    con.execute("""
+        CREATE TABLE silver_units (
+            id VARCHAR, edition_id VARCHAR, pos INT, section VARCHAR, ref VARCHAR, text VARCHAR, input_sha VARCHAR
+        )
+    """)
+    con.execute("""
+        INSERT INTO silver_units VALUES
+        ('gen-jps/11:1', 'gen-jps', 0, 'Chapter 11', '11:1', 'And the whole earth was of one language and of one speech.', 'h1'),
+        ('gen-jps/11:4', 'gen-jps', 1, 'Chapter 11', '11:4', 'Come, let us build us a city, and a tower, with its top in heaven.', 'h2'),
+        ('prose-edda/1', 'prose-edda', 0, 'Prologue', '1', 'Men built a great tower and their tongues were divided.', 'h3'),
+        ('prose-edda/2', 'prose-edda', 1, 'Prologue', '2', 'Then they scattered across the earth.', 'h4')
+    """)
+    con.execute("CREATE TABLE silver_locators (unit_id VARCHAR, edition_id VARCHAR, locator VARCHAR)")
+    con.execute("CREATE TABLE enrichment_translations (input_sha VARCHAR, unit_id VARCHAR, edition_id VARCHAR, translator VARCHAR, instructions VARCHAR, text VARCHAR, translated_on VARCHAR, batch VARCHAR, loaded_at VARCHAR, job_run_id BIGINT)")
+    con.execute("CREATE TABLE gold_witness_alignments (alignment_key VARCHAR, src VARCHAR, dst VARCHAR, ref VARCHAR, evidence VARCHAR)")
+    con.execute("""
+        CREATE TABLE gold_neighbors (
+            model VARCHAR, unit_id VARCHAR, edition_id VARCHAR, query_sha VARCHAR,
+            rank INT, target_id VARCHAR, target_edition_id VARCHAR, cosine DOUBLE, job_run_id BIGINT
+        )
+    """)
+    con.execute("""
+        INSERT INTO gold_neighbors VALUES
+        ('qwen3-8b', 'gen-jps/11:1', 'gen-jps', 'h1', 1, 'prose-edda/1', 'prose-edda', 0.88, 102),
+        ('qwen3-8b', 'gen-jps/11:4', 'gen-jps', 'h2', 1, 'prose-edda/1', 'prose-edda', 0.91, 102),
+        ('qwen3-8b', 'gen-jps/11:4', 'gen-jps', 'h2', 2, 'prose-edda/2', 'prose-edda', 0.72, 102)
+    """)
+    con.execute("CREATE TABLE enrichment_embedding_meta (model VARCHAR, input_sha VARCHAR, parts INT, tokens BIGINT)")
+    con.execute("""
+        INSERT INTO enrichment_embedding_meta VALUES
+        ('qwen3-8b', 'h1', 1, 12), ('qwen3-8b', 'h2', 1, 15),
+        ('qwen3-8b', 'h3', 1, 10), ('qwen3-8b', 'h4', 1, 7)
+    """)
+    con.execute("CREATE TABLE enrichment_embeddings (input_sha VARCHAR, vector FLOAT[])")
+    con.execute("""
+        INSERT INTO enrichment_embeddings VALUES
+        ('h1', [1.0, 0.0, 0.0, 0.0]),
+        ('h2', [0.8, 0.6, 0.0, 0.0]),
+        ('h3', [0.9, 0.4359, 0.0, 0.0]),
+        ('h4', [0.0, 1.0, 0.0, 0.0])
+    """)
+    con.execute("CREATE TABLE _meta (key VARCHAR, value VARCHAR)")
+    con.execute("INSERT INTO _meta VALUES ('refreshed_at', '2026-12-07T00:00:00Z')")
+    con.close()
+
+    disc_path = tmp / "discoveries.json"
+    disc_path.write_text(
+        json.dumps({
+            "generated_at": "2026-12-07T00:00:00Z",
+            "pipeline": "r1-dossier-v1",
+            "method_summary": "test",
+            "counts": {"works": 1, "stories": 1, "resumptions": 0, "dossiers": 1, "dev_dossiers": 1, "held_out_dossiers": 0},
+            "works": [
+                {
+                    "work_key": "gen-jps",
+                    "work_title": "Genesis",
+                    "tradition": "Judaism",
+                    "split": "dev",
+                    "edition_ids": ["gen-jps"],
+                    "unit_count": 2,
+                    "quarantined_count": 0,
+                    "story_count": 1,
+                    "resumption_count": 0,
+                    "stories": [
+                        {
+                            "id": "story:gen-jps:0",
+                            "story_idx": 0,
+                            "work_key": "gen-jps",
+                            "work_title": "Genesis",
+                            "tradition": "Judaism",
+                            "split": "dev",
+                            "edition_id": "gen-jps",
+                            "edition_ids": ["gen-jps"],
+                            "ref_span": "11:1..11:4",
+                            "mode": "narrative",
+                            "unit_count": 2,
+                            "word_count": 25,
+                            "start_unit_id": "gen-jps/11:1",
+                            "end_unit_id": "gen-jps/11:4",
+                            "preview": "And the whole earth was of one language...",
+                            "dossier_ids": ["dev:A:01:gen-jps--prose-edda"],
+                        }
+                    ],
+                    "resumptions": [],
+                }
+            ],
+            "dossiers": [
+                {
+                    "id": "dev:A:01:gen-jps--prose-edda",
+                    "split": "dev",
+                    "track": "A_ordered_narrative",
+                    "score": 1.25,
+                    "ratio": 2.1,
+                    "null_mean": 0.6,
+                    "null_max": 0.8,
+                    "n_pairs": 4,
+                    "left": {
+                        "work_key": "gen-jps",
+                        "work_title": "Genesis",
+                        "tradition": "Judaism",
+                        "edition_id": "gen-jps",
+                        "span": "11:1..11:4",
+                        "mode": "narrative",
+                        "start_unit_id": "gen-jps/11:1",
+                        "end_unit_id": "gen-jps/11:4",
+                        "story_id": "story:gen-jps:0",
+                        "parsed_words": 25,
+                        "units": [{"id": "gen-jps::a1", "ref": "11:1", "text": "One speech.", "words": 2, "source_unit_id": "gen-jps/11:1", "source_unit_ids": ["gen-jps/11:1"]}],
+                    },
+                    "right": {
+                        "work_key": "prose-edda",
+                        "work_title": "Prose Edda",
+                        "tradition": "Norse",
+                        "edition_id": "prose-edda",
+                        "span": "1..2",
+                        "mode": "narrative",
+                        "start_unit_id": "prose-edda/1",
+                        "end_unit_id": "prose-edda/2",
+                        "story_id": None,
+                        "parsed_words": 20,
+                        "units": [{"id": "prose-edda::a1", "ref": "1", "text": "Great tower.", "words": 2, "source_unit_id": "prose-edda/1", "source_unit_ids": ["prose-edda/1"]}],
+                    },
+                    "aligned_pairs": [],
+                    "comparison": {
+                        "shared_concepts": ["tower", "earth"],
+                        "left_actors": [{"label": "Lord", "mentions": 2, "epithets": [], "does": ["scatter"], "undergoes": [], "states": []}],
+                        "right_actors": [{"label": "Zoroaster", "mentions": 1, "epithets": [], "does": ["build"], "undergoes": [], "states": []}],
+                    },
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    return ReaderStore(
+        cache_path=db_path,
+        discoveries_path=disc_path,
+        comparisons_dir=tmp / "comparisons",
+        offline=True,
+    )
+
+
+class ReaderApiTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = _make_fixture_store(Path(self._tmp.name))
+
+    def tearDown(self):
+        if self.store._local_con is not None:
+            self.store._local_con.close()
+        self._tmp.cleanup()
+
+    def test_catalog_sections_units_search(self):
+        cat = dispatch(self.store, "/api/catalog", {})
+        self.assertEqual(len(cat["editions"]), 2)
+        gen = next(e for e in cat["editions"] if e["id"] == "gen-jps")
+        self.assertEqual(gen["indexed"], 2)
+        self.assertEqual(gen["split"], "dev")
+
+        secs = dispatch(self.store, "/api/sections", {"edition": "gen-jps", "focus": "gen-jps/11:4"})
+        self.assertEqual(secs[0]["section"], "Chapter 11")
+        self.assertEqual(secs[0]["focused"], 1)
+
+        units = dispatch(self.store, "/api/units", {"edition": "gen-jps", "section": "Chapter 11"})
+        self.assertEqual(len(units), 2)
+
+        hits = dispatch(self.store, "/api/search", {"q": "tower"})
+        self.assertEqual(len(hits), 2)
+
+    def test_selection_story_and_range(self):
+        sel = dispatch(self.store, "/api/selection", {"id": "story:gen-jps:0"})
+        self.assertEqual(sel["span"]["kind"], "story")
+        self.assertEqual(len(sel["units"]), 2)
+
+        rng = dispatch(self.store, "/api/selection", {"id": "gen-jps/11:1", "end": "gen-jps/11:4"})
+        self.assertEqual(len(rng["units"]), 2)
+
+    def test_matches_and_saved_compare_reuse(self):
+        matches = dispatch(self.store, "/api/matches", {"id": "gen-jps/11:1", "end": "gen-jps/11:4", "method": "ordered"})
+        self.assertTrue(matches)
+        self.assertEqual(matches[0]["work"], "Prose Edda")
+
+        first = dispatch(self.store, "/api/compare", {"id": "gen-jps/11:1", "end": "gen-jps/11:4", "other": "prose-edda/1"})
+        second = dispatch(self.store, "/api/compare", {"id": "gen-jps/11:1", "end": "gen-jps/11:4", "other": "prose-edda/1"})
+        self.assertEqual(first["run"]["run"], 1)
+        self.assertEqual(second["run"]["run"], 1)
+        self.assertEqual(len(second["history"]), 1)
+        self.assertGreater(first["scores"]["pooled"], 0.8)
+
+    def test_discoveries_dossier_and_stories(self):
+        disc = dispatch(self.store, "/api/discoveries", {"split": "dev", "q": "tower"})
+        self.assertEqual(len(disc["items"]), 1)
+        did = disc["items"][0]["id"]
+
+        d = dispatch(self.store, "/api/dossier", {"id": did})
+        self.assertEqual(d["left"]["work_key"], "gen-jps")
+        self.assertIn("tower", d["comparison"]["shared_concepts"])
+
+        st = dispatch(self.store, "/api/stories", {"edition": "gen-jps"})
+        self.assertEqual(len(st["works"]), 1)
+        self.assertEqual(st["works"][0]["stories"][0]["mode"], "narrative")
+
+    def test_lambda_handler_alb_framing(self):
+        resp = lambda_handler({"httpMethod": "GET", "path": "/api/health"}, store=self.store)
+        self.assertEqual(resp["statusCode"], 200)
+        self.assertEqual(json.loads(resp["body"])["status"], "ok")
+
+        opt = lambda_handler({"httpMethod": "OPTIONS", "path": "/api/catalog"}, store=self.store)
+        self.assertEqual(opt["statusCode"], 204)
+
+        missing = lambda_handler({"httpMethod": "GET", "path": "/api/dossier", "queryStringParameters": {"id": "nope"}}, store=self.store)
+        self.assertEqual(missing["statusCode"], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

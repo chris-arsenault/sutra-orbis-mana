@@ -1,12 +1,40 @@
 import { useQuery } from "@tanstack/react-query";
 
-export const API_BASE = "/api";
+interface RuntimeConfig {
+  apiBaseUrl: string;
+  cognitoUserPoolId: string;
+  cognitoClientId: string;
+}
+
+declare global {
+  interface Window {
+    __APP_CONFIG__: Partial<RuntimeConfig> | undefined;
+  }
+}
+
+const runtimeConfig = typeof window !== "undefined" ? window.__APP_CONFIG__ : undefined;
+const apiOrigin = (runtimeConfig?.apiBaseUrl ?? "").replace(/\/+$/, "");
+
+let authTokenProvider: (() => Promise<string | null>) | null = null;
+export function setAuthTokenProvider(provider: (() => Promise<string | null>) | null) {
+  authTokenProvider = provider;
+}
+
+export const API_ORIGIN = apiOrigin;
+export const API_BASE = `${apiOrigin}/api`;
 export type Params = Record<string, string>;
 export function url(path: string, params: Params = {}) {
-  return path + "?" + new URLSearchParams(params).toString();
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== ""));
+  const qs = new URLSearchParams(clean).toString();
+  return qs ? `${path}?${qs}` : path;
 }
 export async function apiGet<T>(path: string, params: Params, signal: AbortSignal): Promise<T> {
-  const res = await fetch(url(API_BASE + path, params), { signal });
+  const headers: Record<string, string> = {};
+  if (authTokenProvider) {
+    const token = await authTokenProvider();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url(API_BASE + path, params), { signal, headers });
   if (!res.ok) {
     const error = (await res.json()) as { error: string };
     throw new Error(error.error);
@@ -41,6 +69,7 @@ export interface Edition {
   expected_readable: number | null;
   source: string;
   run: number;
+  split: string | undefined;
 }
 export interface Section {
   section: string;
@@ -292,3 +321,4 @@ export interface Edge {
   method: string;
 }
 export type Open = (id: string, end?: string) => void;
+export * from "./discoveries";

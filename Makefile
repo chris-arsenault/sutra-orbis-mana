@@ -1,4 +1,4 @@
-.PHONY: setup build serve check evaluate verify
+.PHONY: setup build serve reader check evaluate verify
 
 PYTHON = .venv/bin/python
 
@@ -17,8 +17,12 @@ build:
 serve:
 	$(PYTHON) -m sutra serve
 
+reader:
+	with-cred -- $(PYTHON) -m api.local
+
 check:
 	$(PYTHON) -m unittest discover -s src -p 'test_*.py' -t src
+	$(PYTHON) -m unittest discover -s api -p 'test_*.py' -t .
 	pnpm --dir frontend lint
 	pnpm --dir frontend build
 

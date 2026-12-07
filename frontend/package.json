@@ -19,7 +19,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@ahara/standards": "file:../../ahara-standards",
+    "@ahara/standards": "github:chris-arsenault/ahara-standards",
     "@eslint/js": "^9.39.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

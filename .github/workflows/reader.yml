@@ -1,0 +1,124 @@
+name: Reader
+
+# Tests the reader API and React frontend, packages the Python Lambda ZIP and static build,
+# and applies infrastructure/terraform on main. Zero Databricks read compute.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/reader.yml
+      - api/**
+      - frontend/**
+      - infrastructure/terraform/**
+      - tools/build_lambda_zip.py
+      - src/sutra/research.py
+      - src/sutra/initial.py
+      - src/sutra/uc.py
+      - docs/corpus/traditions.dataset.json
+      - pyproject.toml
+  pull_request:
+    paths:
+      - api/**
+      - frontend/**
+      - infrastructure/terraform/**
+      - tools/build_lambda_zip.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sutra-reader-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Python tests & lint
+        run: |
+          uv venv
+          uv pip install -e '.[tools]'
+          uv run --no-sync python -m unittest discover -s src -p 'test_*.py' -t src
+          uv run --no-sync python -m unittest discover -s api -p 'test_*.py' -t .
+          uvx ruff@0.17.6 check api tools/build_discovery_snapshot.py tools/build_lambda_zip.py
+
+      - name: Frontend lint & build
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm build
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.0'
+          terraform_wrapper: false
+      - name: Terraform format check
+        run: terraform fmt -check -recursive infrastructure/terraform/
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.0'
+          terraform_wrapper: false
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Package reader Lambda ZIP
+        run: |
+          uv venv
+          uv run --no-sync python tools/build_lambda_zip.py
+          ls -lh dist/sutra-reader-lambda.zip
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.OIDC_ROLE }}
+          aws-region: us-east-1
+
+      - name: Deploy Ahara static site and Lambda API
+        working-directory: infrastructure/terraform
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config="bucket=${{ secrets.STATE_BUCKET }}"
+          terraform apply -input=false -auto-approve
+
+      - name: Smoke test deployed reader
+        run: |
+          set -euo pipefail
+          curl -fsS https://api.sutra.ahara.io/api/health
+          echo ""
+          curl -fsS https://api.sutra.ahara.io/api/discoveries | head -c 300
+          echo ""
+          curl -fsS https://sutra.ahara.io/ | head -c 200
+          echo ""

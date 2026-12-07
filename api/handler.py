@@ -1,0 +1,87 @@
+"""AWS Lambda entry point for the Sutra Orbis Mana reader API behind the Ahara ALB."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+from urllib.parse import unquote
+
+import duckdb
+
+from .routes import dispatch
+from .store import ReaderStore
+
+_STORE: ReaderStore | None = None
+
+
+def _get_store() -> ReaderStore:
+    global _STORE
+    if _STORE is None:
+        _STORE = ReaderStore.from_env()
+    return _STORE
+
+
+def _cors_headers() -> dict[str, str]:
+    origin = os.environ.get("ALLOWED_ORIGIN", "*")
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        "Access-Control-Allow-Methods": "GET, OPTIONS",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+def _response(status: int, payload: Any) -> dict[str, Any]:
+    return {
+        "statusCode": status,
+        "statusDescription": f"{status}",
+        "isBase64Encoded": False,
+        "headers": {
+            "Content-Type": "application/json; charset=utf-8",
+            **_cors_headers(),
+        },
+        "body": json.dumps(payload, ensure_ascii=False, allow_nan=False),
+    }
+
+
+def lambda_handler(event: dict[str, Any], _context: Any = None, *, store: ReaderStore | None = None) -> dict[str, Any]:
+    method = (event.get("httpMethod") or "GET").upper()
+    if method == "OPTIONS":
+        return {
+            "statusCode": 204,
+            "statusDescription": "204 No Content",
+            "isBase64Encoded": False,
+            "headers": _cors_headers(),
+            "body": "",
+        }
+    if method not in ("GET", "HEAD"):
+        return _response(405, {"error": f"Method not allowed: {method}"})
+
+    path = unquote(event.get("path") or "/")
+    raw_q = event.get("queryStringParameters") or {}
+    q = {str(k): unquote(str(v)) for k, v in raw_q.items() if v is not None}
+
+    active_store = store or _get_store()
+    try:
+        if path == "/source":
+            ed = active_store.query_one(
+                "SELECT url FROM silver_editions WHERE id = ?", [q.get("edition", "")]
+            )
+            if not ed or not ed.get("url"):
+                return _response(404, {"error": "Unknown source edition"})
+            return {
+                "statusCode": 302,
+                "statusDescription": "302 Found",
+                "isBase64Encoded": False,
+                "headers": {"Location": ed["url"], **_cors_headers()},
+                "body": "",
+            }
+        payload = dispatch(active_store, path, q)
+        return _response(200, payload)
+    except ValueError as err:
+        return _response(400, {"error": str(err)})
+    except KeyError as err:
+        return _response(404, {"error": str(err).strip("'")})
+    except (duckdb.Error, OSError, RuntimeError, json.JSONDecodeError) as err:
+        return _response(500, {"error": str(err)})

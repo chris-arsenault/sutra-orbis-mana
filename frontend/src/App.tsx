@@ -1,8 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { useResource, type Catalog } from "./data/api";
+import { DiscoveriesList } from "./components/Discoveries";
+import { DossierView } from "./components/DossierView";
 import { Library, Reader, Search } from "./components/Library";
 import { Inspector } from "./components/Inspector";
 import { Relations } from "./components/Relations";
+import { EditionStories, StoriesExplorer } from "./components/Stories";
 import { Resource, ViewHeader } from "./components/SharedUI";
 import "./index.css";
 
@@ -15,6 +18,9 @@ function go(id: string, end = "") {
   window.scrollTo(0, 0);
 }
 function Page({ id, end, catalog }: { id: string; end: string; catalog: Catalog }) {
+  if (id === "discoveries") return <DiscoveriesList open={go} />;
+  if (id.startsWith("dossier/")) return <DossierView id={id.slice(8)} open={go} />;
+  if (id === "stories") return <StoriesExplorer open={go} />;
   if (id === "library") return <Library catalog={catalog} open={go} />;
   if (id === "search") return <Search catalog={catalog} open={go} />;
   if (id.startsWith("edition/")) {
@@ -26,6 +32,7 @@ function Page({ id, end, catalog }: { id: string; end: string; catalog: Catalog 
         <p>
           {edition.edition} · {edition.language}
         </p>
+        <EditionStories editionId={edition.id} open={go} />
         <Reader id={edition.id} focus={end} open={go} />
         <details>
           <summary>Edition graph</summary>
@@ -47,22 +54,30 @@ export function App() {
   const query = useResource<Catalog>("/catalog");
   const hash = useSyncExternalStore(subscribe, () => location.hash);
   const params = new URLSearchParams(hash.slice(1));
-  const id = params.get("id") || "library",
+  const id = params.get("id") || "discoveries",
     end = params.get("end") || "";
   return (
     <div className="shell">
       <aside>
-        <a className="brand" href="#id=library">
+        <a className="brand" href="#id=discoveries">
           Sutra
           <br />
           Orbis Mana
         </a>
         <nav aria-label="Research library">
           {[
+            ["discoveries", "Discoveries"],
+            ["stories", "Extracted stories"],
             ["library", "Corpus library"],
             ["search", "Text search"],
           ].map(([k, v]) => (
-            <a key={k} href={"#id=" + k} aria-current={id === k ? "page" : undefined}>
+            <a
+              key={k}
+              href={"#id=" + k}
+              aria-current={
+                id === k || (k === "discoveries" && id.startsWith("dossier/")) ? "page" : undefined
+              }
+            >
               {v}
             </a>
           ))}

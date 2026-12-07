@@ -320,6 +320,124 @@ code {
 .error {
   color: var(--accent);
 }
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+.badge {
+  display: inline-block;
+  padding: 0.14rem 0.5rem;
+  border-radius: 0.2rem;
+  font: 600 0.72rem/1.3 var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.badge-dev {
+  background: var(--pale);
+  color: var(--dark);
+}
+.badge-heldout {
+  background: var(--accent);
+  color: var(--white);
+}
+.badge-mode {
+  background: var(--white);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+.chip {
+  padding: 0.18rem 0.55rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  font-size: 0.85rem;
+}
+.chip-shared {
+  background: var(--pale);
+  border-color: var(--green);
+  color: var(--dark);
+  font-weight: 600;
+}
+.dossier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
+  gap: 1.4rem;
+  margin-top: 1.2rem;
+}
+.dossier-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--green);
+  padding: 1.15rem 1.25rem;
+}
+.dossier-card h2 button {
+  font: 1.35rem/1.2 var(--serif);
+}
+.preview-pair p {
+  font-size: 0.92rem;
+  color: var(--muted);
+  margin: 0.35rem 0;
+}
+.panel-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  padding: 1rem 1.15rem;
+}
+.concept-group {
+  margin-bottom: 0.8rem;
+}
+.actor-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.6rem 0 0;
+}
+.actor-list li {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.actor-list li:last-child {
+  border-bottom: 0;
+}
+.muted-inline {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.pair-table {
+  width: 100%;
+  margin: 0.8rem 0 1.4rem;
+}
+.pair-table td {
+  vertical-align: top;
+  padding: 0.6rem 0.7rem;
+}
+.resumption-list {
+  display: grid;
+  gap: 0.8rem;
+  margin: 0.6rem 0 1rem;
+}
+.resumption-card {
+  background: var(--white);
+  border-left: 3px solid var(--accent);
+  padding: 0.7rem 1rem;
+}
+.work-stories {
+  padding: 1.2rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.edition-stories {
+  background: var(--white);
+  border: 1px solid var(--line);
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+}
 @media (max-width: 760px) {
   .shell {
     display: block;
