@@ -8,8 +8,6 @@ import os
 from typing import Any
 from urllib.parse import unquote
 
-import duckdb
-
 from .routes import dispatch
 from .store import ReaderStore
 
@@ -94,6 +92,6 @@ def lambda_handler(event: dict[str, Any], _context: Any = None, *, store: Reader
         return _response(400, {"error": str(err)})
     except KeyError as err:
         return _response(404, {"error": str(err).strip("'")})
-    except (duckdb.Error, OSError, RuntimeError, json.JSONDecodeError) as err:
+    except Exception as err:
         logger.exception("Reader API error on %s", path)
-        return _response(500, {"error": str(err)})
+        return _response(500, {"error": f"{type(err).__name__}: {err}"})

@@ -142,14 +142,8 @@ class ReaderStore:
             offline=os.environ.get("SUTRA_OFFLINE", "").lower() in ("1", "true", "yes"),
         )
 
-    def _connect_uc(self) -> duckdb.DuckDBPyConnection:
-        now = time.monotonic()
-        if self._uc_con is not None and now < self._uc_expires:
-            return self._uc_con
-        if self._uc_con is not None:
-            self._uc_con.close()
-        host, token, exp = _acquire_uc_credentials()
-        con = duckdb.connect(":memory:")
+    def _attach_uc(self, con: duckdb.DuckDBPyConnection) -> None:
+        host, token, _ = _acquire_uc_credentials()
         if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
             con.execute("SET home_directory = '/tmp'")
             con.execute("SET temp_directory = '/tmp'")
@@ -164,11 +158,20 @@ class ReaderStore:
                 con.install_extension(ext)
                 con.load_extension(ext)
         con.execute(
-            f"CREATE SECRET uc (TYPE UNITY_CATALOG, TOKEN '{token}', ENDPOINT '{host}', AWS_REGION '{REGION}')"
+            f"CREATE OR REPLACE SECRET uc (TYPE UNITY_CATALOG, TOKEN '{token}', ENDPOINT '{host}', AWS_REGION '{REGION}')"
         )
-        con.execute(f"ATTACH '{self.catalog}' AS {self.catalog} (TYPE UNITY_CATALOG, SECRET uc, READ_ONLY)")
+        con.execute(f"ATTACH IF NOT EXISTS '{self.catalog}' AS {self.catalog} (TYPE UNITY_CATALOG, SECRET uc, READ_ONLY)")
+
+    def _connect_uc(self) -> duckdb.DuckDBPyConnection:
+        now = time.monotonic()
+        if self._uc_con is not None and now < self._uc_expires:
+            return self._uc_con
+        if self._uc_con is not None:
+            self._uc_con.close()
+        con = duckdb.connect(":memory:")
+        self._attach_uc(con)
         self._uc_con = con
-        self._uc_expires = exp
+        self._uc_expires = time.monotonic() + 2400
         return con
 
     def _has_cached_tables(self, con: duckdb.DuckDBPyConnection) -> bool:
@@ -182,23 +185,24 @@ class ReaderStore:
         return required.issubset(existing)
 
     def _refresh_local_cache(self, con: duckdb.DuckDBPyConnection) -> None:
-        uc = self._connect_uc()
-        for local_name, remote_name in CACHED_TABLES:
-            arrow_tbl = uc.sql(f"SELECT * FROM {self.catalog}.{remote_name}").to_arrow_table()
-            con.register("_staging_tbl", arrow_tbl)
-            con.execute(f"CREATE OR REPLACE TABLE {local_name} AS SELECT * FROM _staging_tbl")
-            con.unregister("_staging_tbl")
-        # Lightweight index of embedded input_shas (no 4096-float payload) for catalog counts.
-        emb_meta = uc.sql(
-            f"SELECT model, input_sha, parts, tokens FROM {self.catalog}.enrichment.embeddings"
-        ).to_arrow_table()
-        con.register("_staging_emb", emb_meta)
-        con.execute("CREATE OR REPLACE TABLE enrichment_embedding_meta AS SELECT * FROM _staging_emb")
-        con.unregister("_staging_emb")
-
-        con.execute("CREATE OR REPLACE TABLE _meta (key VARCHAR, value VARCHAR)")
-        con.execute("INSERT INTO _meta VALUES ('refreshed_at', ?)", [datetime.now(UTC).isoformat()])
-        self._cache_loaded_at = time.monotonic()
+        # Attach UC directly on the local DuckDB connection so tables copy natively in C++
+        # without requiring pyarrow in the Lambda package.
+        self._attach_uc(con)
+        try:
+            for local_name, remote_name in CACHED_TABLES:
+                con.execute(f"CREATE OR REPLACE TABLE main.{local_name} AS SELECT * FROM {self.catalog}.{remote_name}")
+            con.execute(
+                f"CREATE OR REPLACE TABLE main.enrichment_embedding_meta AS "
+                f"SELECT model, input_sha, parts, tokens FROM {self.catalog}.enrichment.embeddings"
+            )
+            con.execute("CREATE OR REPLACE TABLE main._meta (key VARCHAR, value VARCHAR)")
+            con.execute("INSERT INTO main._meta VALUES ('refreshed_at', ?)", [datetime.now(UTC).isoformat()])
+            self._cache_loaded_at = time.monotonic()
+        finally:
+            try:
+                con.execute(f"DETACH {self.catalog}")
+            except duckdb.Error:
+                pass
 
     def db(self) -> duckdb.DuckDBPyConnection:
         """Return the local DuckDB cache connection, hydrating from Unity Catalog if stale/missing."""
@@ -310,6 +314,7 @@ class ReaderStore:
             if self.discoveries_bucket and self.discoveries_key:
                 try:
                     import boto3
+                    from botocore.exceptions import BotoCoreError, ClientError
 
                     obj = boto3.client("s3").get_object(Bucket=self.discoveries_bucket, Key=self.discoveries_key)
                     data = json.loads(obj["Body"].read().decode("utf-8"))
@@ -319,8 +324,8 @@ class ReaderStore:
                         self._discoveries_mtime = self.discoveries_path.stat().st_mtime
                     self._discoveries_cache = data
                     return data
-                except (OSError, json.JSONDecodeError, RuntimeError) as err:
-                    logger.warning("Failed to fetch discoveries snapshot from S3: %s", err)
+                except (BotoCoreError, ClientError, OSError, json.JSONDecodeError, RuntimeError) as err:
+                    logger.info("Discoveries S3 object unavailable (%s); falling back to bundled snapshot.", err)
 
             if DEFAULT_BUNDLED_DISCOVERIES.is_file():
                 with gzip.open(DEFAULT_BUNDLED_DISCOVERIES, "rt", encoding="utf-8") as fh:
