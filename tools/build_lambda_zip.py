@@ -61,12 +61,33 @@ def build_zip(out_path: Path) -> Path:
     return out_path
 
 
+def verify_zip(zip_path: Path) -> None:
+    """Verify the Lambda ZIP imports and answers /api/health and /api/discoveries in isolated Python."""
+    import sys
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(tmp)
+        code = (
+            f"import json, sys; sys.path.insert(0, {tmp!r}); "
+            "from api.handler import lambda_handler; "
+            "r1 = lambda_handler({'httpMethod': 'GET', 'path': '/api/health'}); "
+            "assert r1['statusCode'] == 200, r1; "
+            "r2 = lambda_handler({'httpMethod': 'GET', 'path': '/api/discoveries'}); "
+            "assert r2['statusCode'] == 200 and json.loads(r2['body'])['counts']['dossiers'] > 0, r2"
+        )
+        subprocess.run([sys.executable, "-I", "-c", code], check=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "sutra-reader-lambda.zip")
+    parser.add_argument("--no-verify", action="store_true")
     args = parser.parse_args()
     out = build_zip(args.out)
-    print(f"Built {out} ({out.stat().st_size / (1024 * 1024):.1f} MB)")
+    if not args.no_verify:
+        verify_zip(out)
+    print(f"Built and verified {out} ({out.stat().st_size / (1024 * 1024):.1f} MB)")
 
 
 if __name__ == "__main__":

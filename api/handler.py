@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 from urllib.parse import unquote
@@ -12,7 +13,17 @@ import duckdb
 from .routes import dispatch
 from .store import ReaderStore
 
+logger = logging.getLogger(__name__)
 _STORE: ReaderStore | None = None
+_STATUS_TEXT = {
+    200: "200 OK",
+    204: "204 No Content",
+    302: "302 Found",
+    400: "400 Bad Request",
+    404: "404 Not Found",
+    405: "405 Method Not Allowed",
+    500: "500 Internal Server Error",
+}
 
 
 def _get_store() -> ReaderStore:
@@ -35,7 +46,7 @@ def _cors_headers() -> dict[str, str]:
 def _response(status: int, payload: Any) -> dict[str, Any]:
     return {
         "statusCode": status,
-        "statusDescription": f"{status}",
+        "statusDescription": _STATUS_TEXT.get(status, str(status)),
         "isBase64Encoded": False,
         "headers": {
             "Content-Type": "application/json; charset=utf-8",
@@ -84,4 +95,5 @@ def lambda_handler(event: dict[str, Any], _context: Any = None, *, store: Reader
     except KeyError as err:
         return _response(404, {"error": str(err).strip("'")})
     except (duckdb.Error, OSError, RuntimeError, json.JSONDecodeError) as err:
+        logger.exception("Reader API error on %s", path)
         return _response(500, {"error": str(err)})

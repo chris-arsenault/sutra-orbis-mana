@@ -124,5 +124,7 @@ jobs:
           echo ""
           curl -fsS https://api.sutra.ahara.io/api/discoveries | head -c 300
           echo ""
+          curl -fsS --max-time 60 https://api.sutra.ahara.io/api/catalog | head -c 300
+          echo ""
           curl -fsS https://sutra.ahara.io/ | head -c 200
           echo ""

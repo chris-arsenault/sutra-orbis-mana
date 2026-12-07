@@ -19,13 +19,23 @@ from typing import Any
 
 import numpy as np
 
-from sutra.initial import DEVELOPMENT, HELD_OUT
 from sutra.research import metrics
 
 from .store import ReaderStore
 
-DEV_SET = frozenset(DEVELOPMENT)
-HELD_OUT_SET = frozenset(HELD_OUT)
+_TABLETS = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
+DEV_SET = frozenset({
+    "gen-jps", "wlc-genesis", "kjva-genesis",
+    *(f"ebl-4-{t}-en" for t in _TABLETS),
+    "tlg001-hesiod-en", "tlg001-hesiod-grc", "popol", "nihongi1", "prose-edda",
+    "bundahishn", "mn-en", "mn-pli", "dhammapada", "mark", "kjva-mark", "tr-mark",
+    "q-pick", "dao", "analects-legge", "dead", "gita-arnold", "john-mandaean", "uttara-jacobi",
+})
+HELD_OUT_SET = frozenset({
+    "jps-exodus", "wlc-exodus", "ebl-1-I-en",
+    *(f"ebl-2-{t}-en" for t in _TABLETS[:7]),
+    "sumer", "poetic-edda", "hymn-2", "matt", "tr-matthew", "dn16-en", "dn16-pli", "zhuangzi", "yasna",
+})
 DEFAULT_SPACE = "qwen3-8b (4096d)"
 
 
