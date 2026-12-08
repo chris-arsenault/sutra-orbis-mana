@@ -140,6 +140,11 @@ module "api" {
       },
       {
         Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = aws_s3_bucket.reader_state.arn
+      },
+      {
+        Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject"]
         Resource = "${aws_s3_bucket.reader_state.arn}/*"
       },
