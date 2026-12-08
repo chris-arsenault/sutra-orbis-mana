@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
@@ -37,6 +38,50 @@ HELD_OUT_SET = frozenset({
     "sumer", "poetic-edda", "hymn-2", "matt", "tr-matthew", "dn16-en", "dn16-pli", "zhuangzi", "yasna",
 })
 DEFAULT_SPACE = "qwen3-8b (4096d)"
+_CHUNK_SUFFIX_RE = re.compile(r"#\d+")
+_PROSE_EDDA_SLUG_RE = re.compile(r"\b(foreword|gylfe_after|brage_after|gylfe_[A-Z]+|brage_[A-Z]+|poet_[a-z]+)\b")
+
+
+def _humanize_prose_edda_slug(match: re.Match[str]) -> str:
+    slug = match.group(1)
+    if slug == "foreword":
+        return "Foreword"
+    if slug == "gylfe_after":
+        return "Afterword to the Fooling of Gylfe"
+    if slug == "brage_after":
+        return "Afterword to Brage's Talk"
+    if slug.startswith("gylfe_"):
+        return f"The Fooling of Gylfe {slug[6:]}"
+    if slug.startswith("brage_"):
+        return f"Brage's Talk {slug[6:]}"
+    if slug.startswith("poet_"):
+        return f"Poetic Diction: {slug[5:].replace('_', ' ').title()}"
+    return slug
+
+
+def format_ref(ref: str) -> str:
+    """Clean internal chunk suffixes (#1) and raw HTML anchor slugs for human display."""
+    cleaned = _CHUNK_SUFFIX_RE.sub("", ref or "").strip()
+    return _PROSE_EDDA_SLUG_RE.sub(_humanize_prose_edda_slug, cleaned)
+
+
+def format_ref_span(span: str) -> str:
+    """Format a start..end citation span cleanly without internal chunk suffixes."""
+    if not span:
+        return ""
+    if ".." not in span:
+        return format_ref(span)
+    left_raw, right_raw = span.split("..", 1)
+    left, right = format_ref(left_raw), format_ref(right_raw)
+    if left == right:
+        return left
+    # Shorten identical section prefixes on the right side (e.g. "The Fooling of Gylfe VIII ¶14 – ¶19").
+    if " ¶" in left and " ¶" in right:
+        l_sec, _ = left.rsplit(" ¶", 1)
+        r_sec, r_par = right.rsplit(" ¶", 1)
+        if l_sec == r_sec:
+            return f"{left} – ¶{r_par}"
+    return f"{left} – {right}"
 
 
 def _edition_dto(row: dict[str, Any], indexed_counts: dict[str, int] | None = None) -> dict[str, Any]:
@@ -73,7 +118,7 @@ def _unit_dto(row: dict[str, Any], locators: dict[str, dict[str, Any]] | None = 
         "edition_id": row["edition_id"],
         "pos": int(row["pos"]),
         "section": row.get("section") or "",
-        "ref": row["ref"],
+        "ref": format_ref(row["ref"]),
         "text": row.get("text") or "",
     }
     if locators and row["id"] in locators:
@@ -261,12 +306,13 @@ def _resolve_selection_rows(store: ReaderStore, key: str, end: str | None) -> tu
         if not start_id:
             raise KeyError(f"Story has no source units: {key}")
         rows, _ = _resolve_selection_rows(store, start_id, end_id or start_id)
+        citation = format_ref_span(st["ref_span"])
         span = {
             "id": key,
             "edition_id": rows[0]["edition_id"],
-            "title": f"{st['work_title']} · {st['ref_span']}",
-            "note": f"Blindly extracted {st['mode'].replace('_', ' ')} episode ({st['word_count']} words, {st['unit_count']} analytical units).",
-            "kind": "story",
+            "title": st["work_title"],
+            "note": f"{citation} · Blindly extracted {st['mode'].replace('_', ' ')} episode ({st['word_count']} words, {st['unit_count']} analytical units).",
+            "kind": f"Story · {citation}",
         }
         return rows, span
 
@@ -738,7 +784,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
                 "work_title": d["left"]["work_title"],
                 "tradition": d["left"]["tradition"],
                 "edition_id": d["left"]["edition_id"],
-                "span": d["left"]["span"],
+                "span": format_ref_span(d["left"]["span"]),
                 "mode": d["left"]["mode"],
                 "actors": l_actors,
             },
@@ -747,7 +793,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
                 "work_title": d["right"]["work_title"],
                 "tradition": d["right"]["tradition"],
                 "edition_id": d["right"]["edition_id"],
-                "span": d["right"]["span"],
+                "span": format_ref_span(d["right"]["span"]),
                 "mode": d["right"]["mode"],
                 "actors": r_actors,
             },
@@ -766,13 +812,33 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _clean_dossier_side(side: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **side,
+        "span": format_ref_span(side.get("span", "")),
+        "units": [{**u, "ref": format_ref(u.get("ref", ""))} for u in side.get("units", [])],
+    }
+
+
 def handle_dossier(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
     did = q.get("id", "")
     if not did:
         raise ValueError("Missing dossier id.")
     for d in store.discoveries().get("dossiers", []):
         if d["id"] == did:
-            return d
+            return {
+                **d,
+                "left": _clean_dossier_side(d["left"]),
+                "right": _clean_dossier_side(d["right"]),
+                "aligned_pairs": [
+                    {
+                        **p,
+                        "left_ref": format_ref(p.get("left_ref", "")),
+                        "right_ref": format_ref(p.get("right_ref", "")),
+                    }
+                    for p in d.get("aligned_pairs", [])
+                ],
+            }
     raise KeyError(f"Unknown dossier: {did}")
 
 
@@ -791,10 +857,25 @@ def handle_stories(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
             continue
         if edition_f and edition_f not in w.get("edition_ids", []):
             continue
-        stories = [st for st in w.get("stories", []) if not mode_f or st["mode"] == mode_f]
+        stories = [
+            {**st, "ref_span": format_ref_span(st.get("ref_span", ""))}
+            for st in w.get("stories", [])
+            if not mode_f or st["mode"] == mode_f
+        ]
+        resumptions = [
+            {
+                **r,
+                "parts": [
+                    {**p, "ref_span": format_ref_span(p.get("ref_span", ""))}
+                    for p in r.get("parts", [])
+                ],
+            }
+            for r in w.get("resumptions", [])
+        ]
         works_out.append({
             **w,
             "stories": stories,
+            "resumptions": resumptions,
             "story_count": len(stories),
         })
 

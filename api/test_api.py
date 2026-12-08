@@ -10,7 +10,7 @@ from pathlib import Path
 import duckdb
 
 from api.handler import lambda_handler
-from api.routes import dispatch
+from api.routes import dispatch, format_ref, format_ref_span
 from api.store import ReaderStore
 
 
@@ -204,11 +204,25 @@ class ReaderApiTest(unittest.TestCase):
 
     def test_selection_story_and_range(self):
         sel = dispatch(self.store, "/api/selection", {"id": "story:gen-jps:0"})
-        self.assertEqual(sel["span"]["kind"], "story")
+        self.assertEqual(sel["span"]["title"], "Genesis")
+        self.assertEqual(sel["span"]["kind"], "Story · 11:1 – 11:4")
         self.assertEqual(len(sel["units"]), 2)
 
         rng = dispatch(self.store, "/api/selection", {"id": "gen-jps/11:1", "end": "gen-jps/11:4"})
         self.assertEqual(len(rng["units"]), 2)
+
+    def test_citation_formatting(self):
+        self.assertEqual(
+            format_ref_span("gylfe_VIII ¶14#1..gylfe_IX ¶2#5"),
+            "The Fooling of Gylfe VIII ¶14 – The Fooling of Gylfe IX ¶2",
+        )
+        self.assertEqual(
+            format_ref_span("gylfe_VIII ¶14#1..gylfe_VIII ¶19#2"),
+            "The Fooling of Gylfe VIII ¶14 – ¶19",
+        )
+        self.assertEqual(format_ref("brage_II ¶3#2"), "Brage's Talk II ¶3")
+        self.assertEqual(format_ref("poet_wager ¶1"), "Poetic Diction: Wager ¶1")
+        self.assertEqual(format_ref_span("11:1#1..11:1#4"), "11:1")
 
     def test_matches_and_saved_compare_reuse(self):
         matches = dispatch(self.store, "/api/matches", {"id": "gen-jps/11:1", "end": "gen-jps/11:4", "method": "ordered"})

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useResource, type Catalog, type Open, type Section, type Unit } from "../data/api";
+import { formatSectionLabel } from "../data/format";
 import { PassageText, Resource, Select, ViewHeader } from "./SharedUI";
 
 export function Library({ catalog, open }: { catalog: Catalog; open: Open }) {
@@ -168,7 +169,7 @@ function ReaderBody({ id, sections, focus, open }: ReaderProps) {
     setThrough(section);
     setThroughRef(value);
   }
-  const sectionOptions = sections.map((s) => [s.section, s.section] as [string, string]);
+  const sectionOptions: [string, string][] = sections.map((s) => [s.section, formatSectionLabel(s.section)]);
   return (
     <Resource query={query}>
       {(units) => (
@@ -201,7 +202,7 @@ function ReaderBody({ id, sections, focus, open }: ReaderProps) {
                     }}
                     options={sections
                       .filter((s) => s.last >= start.pos)
-                      .map((s) => [s.section, s.section])}
+                      .map((s) => [s.section, formatSectionLabel(s.section)])}
                   />
                   <Select
                     label="Through reference"

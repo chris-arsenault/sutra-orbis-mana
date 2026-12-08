@@ -20,6 +20,24 @@ EDITIONS = [
 ]
 
 
+def _section_label(anchor_name: str, heading_text: str) -> str:
+    """Turn Project Gutenberg's anchor slug into a readable section title."""
+    if anchor_name == "foreword":
+        return "Foreword"
+    if anchor_name == "gylfe_after":
+        return "Afterword to the Fooling of Gylfe"
+    if anchor_name == "brage_after":
+        return "Afterword to Brage's Talk"
+    if anchor_name.startswith("gylfe_"):
+        return f"The Fooling of Gylfe {anchor_name[6:]}"
+    if anchor_name.startswith("brage_"):
+        return f"Brage's Talk {anchor_name[6:]}"
+    if anchor_name.startswith("poet_"):
+        cleaned = " ".join(heading_text.split()).strip(" .")
+        return f"Poetic Diction: {cleaned}" if cleaned else f"Poetic Diction: {anchor_name[5:].title()}"
+    return " ".join(heading_text.split()) or anchor_name
+
+
 def units(edition, raw):
     section = None
     ordinal = 0
@@ -32,7 +50,7 @@ def units(edition, raw):
                     break
                 # Sections begin at the foreword; earlier anchors are front matter.
                 if name == "foreword" or section:
-                    section = name
+                    section = _section_label(name, node.get_text(" ", strip=True))
                     ordinal = 0
         if section and node.name == "p":
             val = node.get_text().strip()

@@ -7,6 +7,7 @@ import {
   type WorkStories,
   useResource,
 } from "../data/api";
+import { storyHeadline } from "../data/format";
 import { Resource, Select, ViewHeader } from "./SharedUI";
 
 const MODES: [string, string][] = [
@@ -69,13 +70,12 @@ function StoryRow({ story, open }: { story: StoryItem; open: Open }) {
       <div className="badge-row">
         <span className="badge badge-mode">{modeLabel(story.mode)}</span>
         <span className="eyebrow">
-          {story.word_count.toLocaleString()} words · {story.unit_count} units
+          {story.ref_span} · {story.word_count.toLocaleString()} words
         </span>
       </div>
       <button onClick={() => open(story.id)}>
-        {story.ref_span}
+        {storyHeadline(story.preview, story.ref_span)}
       </button>
-      <p>{story.preview}</p>
       <div className="pager">
         <button onClick={() => open("edition/" + story.edition_id, story.start_unit_id)}>
           Read in edition

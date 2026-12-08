@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useResource, type Catalog, type Section, type Unit } from "../data/api";
+import { formatSectionLabel } from "../data/format";
 import { Resource, Select } from "./SharedUI";
 
 export function ChooseComparison({
@@ -41,7 +42,7 @@ export function ChooseComparison({
                 label="Comparison section"
                 value={currentSection}
                 change={setSection}
-                options={items.map((s) => [s.section, s.section])}
+                options={items.map((s) => [s.section, formatSectionLabel(s.section)])}
               />
             )}
           </Resource>
