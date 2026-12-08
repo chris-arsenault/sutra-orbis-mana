@@ -120,11 +120,19 @@ jobs:
       - name: Smoke test deployed reader
         run: |
           set -euo pipefail
-          curl -fsS https://api.sutra.ahara.io/api/health
-          echo ""
-          curl -fsS https://api.sutra.ahara.io/api/discoveries | head -c 300
-          echo ""
-          curl -fsS --max-time 60 https://api.sutra.ahara.io/api/catalog | head -c 300
-          echo ""
-          curl -fsS https://sutra.ahara.io/ | head -c 200
-          echo ""
+          python3 - <<'PY'
+          import json
+          from urllib.request import urlopen
+
+          with urlopen("https://api.sutra.ahara.io/api/health", timeout=15) as r:
+              assert json.loads(r.read())["status"] == "ok"
+          with urlopen("https://api.sutra.ahara.io/api/discoveries", timeout=30) as r:
+              disc = json.loads(r.read())
+              assert disc["counts"]["dossiers"] > 0
+          with urlopen("https://api.sutra.ahara.io/api/catalog", timeout=60) as r:
+              cat = json.loads(r.read())
+              assert len(cat["editions"]) >= 50
+          with urlopen("https://sutra.ahara.io/", timeout=15) as r:
+              assert r.status == 200
+          print(f"Live smoke OK: {len(cat['editions'])} editions, {disc['counts']['dossiers']} dossiers, {disc['counts']['stories']} stories")
+          PY
