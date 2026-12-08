@@ -108,9 +108,12 @@ class ReaderStore:
     comparisons_bucket: str = ""
     discoveries_bucket: str = ""
     discoveries_key: str = "discoveries/latest.json"
+    cache_bucket: str = ""
+    cache_key: str = "cache/reader-cache.duckdb"
     roster_path: Path = DEFAULT_ROSTER_PATH
     catalog: str = CATALOG
-    cache_ttl_seconds: int = 3600
+    cache_ttl_seconds: int = 86400
+    s3_cache_ttl_seconds: int = 7 * 86400
     offline: bool = False
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
     _local_con: duckdb.DuckDBPyConnection | None = field(default=None, init=False, repr=False)
@@ -138,6 +141,8 @@ class ReaderStore:
             comparisons_bucket=os.environ.get("COMPARISONS_BUCKET", ""),
             discoveries_bucket=os.environ.get("DISCOVERIES_BUCKET", os.environ.get("COMPARISONS_BUCKET", "")),
             discoveries_key=os.environ.get("DISCOVERIES_KEY", "discoveries/latest.json"),
+            cache_bucket=os.environ.get("CACHE_BUCKET", os.environ.get("COMPARISONS_BUCKET", "")),
+            cache_key=os.environ.get("CACHE_KEY", "cache/reader-cache.duckdb"),
             catalog=os.environ.get("SUTRA_CATALOG", CATALOG),
             offline=os.environ.get("SUTRA_OFFLINE", "").lower() in ("1", "true", "yes"),
         )
@@ -204,20 +209,83 @@ class ReaderStore:
             except duckdb.Error:
                 pass
 
-    def db(self) -> duckdb.DuckDBPyConnection:
-        """Return the local DuckDB cache connection, hydrating from Unity Catalog if stale/missing."""
-        with self._lock:
-            if self._local_con is None:
-                if self.cache_path is not None:
-                    self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-                    self._local_con = duckdb.connect(str(self.cache_path))
-                else:
-                    self._local_con = duckdb.connect(":memory:")
+    def _try_download_s3_cache(self) -> bool:
+        """Download the pre-hydrated DuckDB file from same-region S3 if fresh, avoiding UC cold start."""
+        if not (self.cache_bucket and self.cache_key and self.cache_path):
+            return False
+        try:
+            import boto3
+            from botocore.exceptions import BotoCoreError, ClientError
+
+            s3 = boto3.client("s3")
+            head = s3.head_object(Bucket=self.cache_bucket, Key=self.cache_key)
+            age = (datetime.now(UTC) - head["LastModified"]).total_seconds()
+            if age > self.s3_cache_ttl_seconds:
+                logger.info("S3 DuckDB cache expired (age=%.0fs); will refresh from UC.", age)
+                return False
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.cache_path.with_suffix(".duckdb.tmp")
+            s3.download_file(self.cache_bucket, self.cache_key, str(tmp_path))
+            tmp_path.replace(self.cache_path)
+            logger.info("Downloaded DuckDB cache from s3://%s/%s", self.cache_bucket, self.cache_key)
+            return True
+        except (BotoCoreError, ClientError, OSError) as err:
+            logger.info("S3 DuckDB cache unavailable (%s); will hydrate from UC.", err)
+            return False
+
+    def _upload_s3_cache(self) -> None:
+        """Checkpoint, close, upload the clean single-file DuckDB cache to S3, then reopen."""
+        if not (self.cache_bucket and self.cache_key and self.cache_path and self._local_con is not None):
+            return
+        try:
+            import boto3
+            from botocore.exceptions import BotoCoreError, ClientError
+
+            self._local_con.execute("CHECKPOINT")
+            self._local_con.close()
+            self._local_con = None
+            boto3.client("s3").upload_file(str(self.cache_path), self.cache_bucket, self.cache_key)
+            logger.info("Uploaded DuckDB cache to s3://%s/%s", self.cache_bucket, self.cache_key)
+        except (BotoCoreError, ClientError, OSError, duckdb.Error) as err:
+            logger.warning("Failed to upload DuckDB cache to S3: %s", err)
+        finally:
+            if self._local_con is None and self.cache_path is not None:
+                self._local_con = duckdb.connect(str(self.cache_path))
                 if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
                     self._local_con.execute("SET home_directory = '/tmp'")
                     self._local_con.execute("SET temp_directory = '/tmp'")
 
-            has_tables = self._has_cached_tables(self._local_con)
+    def _open_local_con(self) -> duckdb.DuckDBPyConnection:
+        if self.cache_path is not None:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            con = duckdb.connect(str(self.cache_path))
+        else:
+            con = duckdb.connect(":memory:")
+        if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+            con.execute("SET home_directory = '/tmp'")
+            con.execute("SET temp_directory = '/tmp'")
+        return con
+
+    def db(self) -> duckdb.DuckDBPyConnection:
+        """Return the local DuckDB cache connection, restoring from S3 or hydrating from UC if missing."""
+        with self._lock:
+            if self._local_con is None:
+                if (
+                    self.cache_path is not None
+                    and not self.cache_path.is_file()
+                    and not self.offline
+                ):
+                    self._try_download_s3_cache()
+                try:
+                    self._local_con = self._open_local_con()
+                    has_tables = self._has_cached_tables(self._local_con)
+                except duckdb.Error:
+                    if self.cache_path is not None and self.cache_path.is_file():
+                        self.cache_path.unlink(missing_ok=True)
+                    self._local_con = self._open_local_con()
+                    has_tables = False
+            else:
+                has_tables = self._has_cached_tables(self._local_con)
             if has_tables and self._cache_loaded_at == 0.0:
                 self._cache_loaded_at = time.monotonic()
 
@@ -226,6 +294,7 @@ class ReaderStore:
                 if self.offline and not has_tables:
                     raise RuntimeError(f"Offline mode enabled but cache DB is empty: {self.cache_path}")
                 self._refresh_local_cache(self._local_con)
+                self._upload_s3_cache()
             return self._local_con
 
     def query_dicts(self, sql: str, params: list[Any] | tuple[Any, ...] = ()) -> list[dict[str, Any]]:

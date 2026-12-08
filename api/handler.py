@@ -41,15 +41,18 @@ def _cors_headers() -> dict[str, str]:
     }
 
 
-def _response(status: int, payload: Any) -> dict[str, Any]:
+def _response(status: int, payload: Any, *, cache_seconds: int = 0) -> dict[str, Any]:
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        **_cors_headers(),
+    }
+    if status == 200 and cache_seconds > 0:
+        headers["Cache-Control"] = f"public, max-age={cache_seconds}"
     return {
         "statusCode": status,
         "statusDescription": _STATUS_TEXT.get(status, str(status)),
         "isBase64Encoded": False,
-        "headers": {
-            "Content-Type": "application/json; charset=utf-8",
-            **_cors_headers(),
-        },
+        "headers": headers,
         "body": json.dumps(payload, ensure_ascii=False, allow_nan=False),
     }
 
@@ -87,7 +90,8 @@ def lambda_handler(event: dict[str, Any], _context: Any = None, *, store: Reader
                 "body": "",
             }
         payload = dispatch(active_store, path, q)
-        return _response(200, payload)
+        cache_secs = 0 if path in ("/api/health", "/health", "/api/compare") else 300
+        return _response(200, payload, cache_seconds=cache_secs)
     except ValueError as err:
         return _response(400, {"error": str(err)})
     except KeyError as err:

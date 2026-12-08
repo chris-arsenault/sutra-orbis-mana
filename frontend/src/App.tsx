@@ -17,10 +17,7 @@ function go(id: string, end = "") {
   location.hash = new URLSearchParams({ id, end }).toString();
   window.scrollTo(0, 0);
 }
-function Page({ id, end, catalog }: { id: string; end: string; catalog: Catalog }) {
-  if (id === "discoveries") return <DiscoveriesList open={go} />;
-  if (id.startsWith("dossier/")) return <DossierView id={id.slice(8)} open={go} />;
-  if (id === "stories") return <StoriesExplorer open={go} />;
+function CatalogPage({ id, end, catalog }: { id: string; end: string; catalog: Catalog }) {
   if (id === "library") return <Library catalog={catalog} open={go} />;
   if (id === "search") return <Search catalog={catalog} open={go} />;
   if (id.startsWith("edition/")) {
@@ -50,8 +47,20 @@ function Page({ id, end, catalog }: { id: string; end: string; catalog: Catalog 
     );
   return <Inspector id={id} end={end} catalog={catalog} open={go} />;
 }
+function MainView({ id, end }: { id: string; end: string }) {
+  const needsCatalog =
+    id !== "discoveries" && id !== "stories" && !id.startsWith("dossier/");
+  const query = useResource<Catalog>("/catalog", {}, needsCatalog);
+  if (id === "discoveries") return <DiscoveriesList open={go} />;
+  if (id.startsWith("dossier/")) return <DossierView id={id.slice(8)} open={go} />;
+  if (id === "stories") return <StoriesExplorer open={go} />;
+  return (
+    <Resource query={query}>
+      {(catalog) => <CatalogPage id={id} end={end} catalog={catalog} />}
+    </Resource>
+  );
+}
 export function App() {
-  const query = useResource<Catalog>("/catalog");
   const hash = useSyncExternalStore(subscribe, () => location.hash);
   const params = new URLSearchParams(hash.slice(1));
   const id = params.get("id") || "discoveries",
@@ -85,9 +94,7 @@ export function App() {
         <p className="aside-note">Comparative text research</p>
       </aside>
       <main id="main">
-        <Resource query={query}>
-          {(catalog) => <Page key={hash} id={id} end={end} catalog={catalog} />}
-        </Resource>
+        <MainView key={hash} id={id} end={end} />
       </main>
     </div>
   );

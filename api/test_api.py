@@ -239,12 +239,45 @@ class ReaderApiTest(unittest.TestCase):
         resp = lambda_handler({"httpMethod": "GET", "path": "/api/health"}, store=self.store)
         self.assertEqual(resp["statusCode"], 200)
         self.assertEqual(json.loads(resp["body"])["status"], "ok")
+        self.assertNotIn("Cache-Control", resp["headers"])
+
+        cat = lambda_handler({"httpMethod": "GET", "path": "/api/catalog"}, store=self.store)
+        self.assertEqual(cat["statusCode"], 200)
+        self.assertEqual(cat["headers"]["Cache-Control"], "public, max-age=300")
 
         opt = lambda_handler({"httpMethod": "OPTIONS", "path": "/api/catalog"}, store=self.store)
         self.assertEqual(opt["statusCode"], 204)
 
         missing = lambda_handler({"httpMethod": "GET", "path": "/api/dossier", "queryStringParameters": {"id": "nope"}}, store=self.store)
         self.assertEqual(missing["statusCode"], 404)
+
+    def test_cold_s3_cache_restore_skips_uc_refresh(self):
+        import shutil
+
+        # Copy the fixture DuckDB file into a fresh path via _try_download_s3_cache and ensure
+        # _refresh_local_cache is never called.
+        src_db = self.store.cache_path
+        if self.store._local_con is not None:
+            self.store._local_con.close()
+            self.store._local_con = None
+        restored_path = Path(self._tmp.name) / "cold-restored.duckdb"
+        cold_store = ReaderStore(cache_path=restored_path, offline=False)
+
+        def fake_download():
+            shutil.copy2(src_db, restored_path)
+            return True
+
+        def fail_refresh(_con):
+            raise AssertionError("UC refresh should not run when S3 cache is restored")
+
+        cold_store._try_download_s3_cache = fake_download  # type: ignore[method-assign]
+        cold_store._refresh_local_cache = fail_refresh  # type: ignore[method-assign]
+        try:
+            cat = dispatch(cold_store, "/api/catalog", {})
+            self.assertEqual(len(cat["editions"]), 2)
+        finally:
+            if cold_store._local_con is not None:
+                cold_store._local_con.close()
 
 
 if __name__ == "__main__":
