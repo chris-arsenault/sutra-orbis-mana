@@ -490,6 +490,198 @@ code {
   margin-right: 0.35rem;
   accent-color: var(--green);
 }
+.report-shell {
+  max-width: 66rem;
+}
+.report-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0 0 1.8rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.report-toc-btn {
+  padding: 0.42rem 0.78rem;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+.report-toc-btn[aria-current="page"] {
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--white);
+  font-weight: 600;
+}
+.toc-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+  margin-right: 0.25rem;
+}
+.report-prose p {
+  max-width: 68ch;
+  line-height: 1.65;
+}
+.report-lead {
+  font: 1.24rem/1.55 var(--serif);
+  color: var(--dark);
+  margin: 0 0 1.4rem;
+}
+.report-list {
+  max-width: 68ch;
+  padding-left: 1.3rem;
+  line-height: 1.6;
+}
+.report-list li {
+  margin: 0.6rem 0;
+}
+.report-link {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  font-weight: 600;
+}
+.toc-cards,
+.highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 1.1rem;
+  margin: 1rem 0 1.6rem;
+}
+.callout-box {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--green);
+  padding: 1rem 1.25rem;
+  margin: 1.3rem 0;
+}
+.callout-pair {
+  margin: 1rem 0 1.5rem;
+}
+.chart-figure {
+  margin: 1.5rem 0;
+  padding: 1rem 1.2rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+}
+.chart-figure figcaption {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-bottom: 0.85rem;
+  line-height: 1.5;
+}
+.report-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.atlas-svg {
+  min-width: 44rem;
+}
+.svg-label {
+  font: 12px var(--ui);
+  fill: var(--ink);
+}
+.svg-val {
+  font: 11px var(--ui);
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.svg-col-head {
+  font: 600 11px var(--ui);
+  fill: var(--dark);
+}
+.svg-bar-primary {
+  fill: var(--green);
+}
+.svg-bar-accent {
+  fill: var(--accent);
+}
+.svg-bar-muted {
+  fill: var(--line);
+}
+.svg-dot-moral {
+  fill: var(--green);
+}
+.svg-dot-ethics {
+  fill: var(--accent);
+}
+.svg-dot-motif {
+  fill: var(--dark);
+}
+.svg-dot-empty {
+  fill: var(--line);
+}
+.svg-gridline {
+  stroke: var(--pale);
+  stroke-width: 1;
+}
+.svg-clickable {
+  cursor: pointer;
+}
+.heat-diag {
+  fill: var(--pale);
+}
+.heat-0 {
+  fill: #f4f2ea;
+}
+.heat-1 {
+  fill: #dde6d8;
+}
+.heat-2 {
+  fill: #b4cbb6;
+}
+.heat-3 {
+  fill: #7da58a;
+}
+.heat-4 {
+  fill: #45775c;
+}
+.heat-5 {
+  fill: var(--green);
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.scorecard-table {
+  width: 100%;
+  font-size: 0.86rem;
+}
+.scorecard-table th,
+.scorecard-table td {
+  white-space: nowrap;
+}
+.scorecard-table td:first-child {
+  white-space: normal;
+  min-width: 15rem;
+}
+.row-trap td:first-child {
+  font-weight: 600;
+}
+.cell-hit {
+  background: var(--pale);
+  color: var(--dark);
+  font-weight: 600;
+}
+.cell-fail {
+  background: #f5ddd4;
+  color: var(--accent);
+  font-weight: 700;
+}
+.cell-reject,
+.cell-mid {
+  color: var(--muted);
+}
+.report-pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 2.2rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--line);
+}
 @media (max-width: 760px) {
   .shell {
     display: block;

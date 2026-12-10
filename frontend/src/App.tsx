@@ -8,6 +8,7 @@ import { Inspector } from "./components/Inspector";
 import { Relations } from "./components/Relations";
 import { EditionStories, StoriesExplorer } from "./components/Stories";
 import { TraditionMapView } from "./components/TraditionMap";
+import { ReportView } from "./components/report/ReportView";
 import { Resource, ViewHeader } from "./components/SharedUI";
 import "./index.css";
 
@@ -49,19 +50,21 @@ function CatalogPage({ id, end, catalog }: { id: string; end: string; catalog: C
     );
   return <Inspector id={id} end={end} catalog={catalog} open={go} />;
 }
-function MainView({ id, end }: { id: string; end: string }) {
-  const needsCatalog =
-    id !== "archetypes" &&
-    id !== "discoveries" &&
-    id !== "traditions" &&
-    id !== "stories" &&
-    !id.startsWith("dossier/");
-  const query = useResource<Catalog>("/catalog", {}, needsCatalog);
+function renderSnapshotView(id: string, end: string) {
+  if (id === "report" || id.startsWith("report/")) {
+    return <ReportView slug={id.startsWith("report/") ? id.slice(7) : "overview"} open={go} />;
+  }
   if (id === "archetypes") return <ArchetypesView initialTradition={end} open={go} />;
   if (id === "discoveries") return <DiscoveriesList open={go} />;
   if (id === "traditions") return <TraditionMapView open={go} />;
   if (id.startsWith("dossier/")) return <DossierView id={id.slice(8)} open={go} />;
   if (id === "stories") return <StoriesExplorer open={go} />;
+  return null;
+}
+function MainView({ id, end }: { id: string; end: string }) {
+  const snapshotView = renderSnapshotView(id, end);
+  const query = useResource<Catalog>("/catalog", {}, snapshotView === null);
+  if (snapshotView !== null) return snapshotView;
   return (
     <Resource query={query}>
       {(catalog) => <CatalogPage id={id} end={end} catalog={catalog} />}
@@ -86,6 +89,7 @@ export function App() {
             ["archetypes", "Archetypes"],
             ["discoveries", "3-lens matches"],
             ["traditions", "Tradition map"],
+            ["report", "Research report"],
             ["stories", "Extracted stories"],
             ["library", "Corpus library"],
             ["search", "Text search"],
@@ -94,7 +98,11 @@ export function App() {
               key={k}
               href={"#id=" + k}
               aria-current={
-                id === k || (k === "discoveries" && id.startsWith("dossier/")) ? "page" : undefined
+                id === k ||
+                (k === "discoveries" && id.startsWith("dossier/")) ||
+                (k === "report" && id.startsWith("report/"))
+                  ? "page"
+                  : undefined
               }
             >
               {v}
