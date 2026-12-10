@@ -740,6 +740,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
     snap = store.discoveries()
     split_f = q.get("split", "")
     track_f = q.get("track", "")
+    lens_f = q.get("lens", "")
     trad_f = q.get("tradition", "")
     search_f = q.get("q", "").strip().lower()
 
@@ -748,9 +749,13 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
 
     items: list[dict[str, Any]] = []
     for d in all_dossiers:
+        d_lens = d.get("lens") or ("plot" if str(d.get("track", "")).startswith("A_") else "moral")
+        d_sublens = d.get("sublens") or d.get("track", "")
         if split_f and d["split"] != split_f:
             continue
         if track_f and d["track"] != track_f:
+            continue
+        if lens_f and lens_f not in (d_lens, d_sublens):
             continue
         if trad_f and trad_f not in (d["left"]["tradition"], d["right"]["tradition"]):
             continue
@@ -758,6 +763,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
         shared_concepts = cmp.get("shared_concepts") or []
         l_actors = [a.get("label") or a.get("name") or "" for a in (cmp.get("left_actors") or [])[:4]]
         r_actors = [a.get("label") or a.get("name") or "" for a in (cmp.get("right_actors") or [])[:4]]
+        evidence = list(d.get("evidence") or [])
         if search_f:
             haystack = " ".join([
                 d["left"]["work_title"],
@@ -769,6 +775,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
                 *shared_concepts,
                 *l_actors,
                 *r_actors,
+                *evidence,
             ]).lower()
             if search_f not in haystack:
                 continue
@@ -776,9 +783,12 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
             "id": d["id"],
             "split": d["split"],
             "track": d["track"],
+            "lens": d_lens,
+            "sublens": d_sublens,
             "score": d["score"],
             "ratio": d.get("ratio"),
             "n_pairs": d.get("n_pairs"),
+            "evidence": evidence[:5],
             "left": {
                 "work_key": d["left"]["work_key"],
                 "work_title": d["left"]["work_title"],
@@ -826,8 +836,17 @@ def handle_dossier(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
         raise ValueError("Missing dossier id.")
     for d in store.discoveries().get("dossiers", []):
         if d["id"] == did:
+            cmp = {
+                "left_places_objects": [],
+                "right_places_objects": [],
+                **(d.get("comparison") or {}),
+            }
             return {
                 **d,
+                "lens": d.get("lens") or ("plot" if str(d.get("track", "")).startswith("A_") else "moral"),
+                "sublens": d.get("sublens") or d.get("track", ""),
+                "evidence": list(d.get("evidence") or []),
+                "comparison": cmp,
                 "left": _clean_dossier_side(d["left"]),
                 "right": _clean_dossier_side(d["right"]),
                 "aligned_pairs": [
@@ -840,6 +859,62 @@ def handle_dossier(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
                 ],
             }
     raise KeyError(f"Unknown dossier: {did}")
+
+
+def handle_archetypes(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
+    """Multi-tradition archetypes (>=3-6 independent traditions) from the R2 snapshot."""
+    snap = store.discoveries()
+    lens_f = q.get("lens", "")
+    trad_f = q.get("tradition", "")
+    search_f = q.get("q", "").strip().lower()
+
+    raw = snap.get("archetypes", [])
+    traditions = sorted({t for a in raw for t in a.get("traditions", [])})
+
+    items: list[dict[str, Any]] = []
+    for a in raw:
+        if lens_f and a.get("lens") != lens_f:
+            continue
+        if trad_f and trad_f not in a.get("traditions", []):
+            continue
+        sig = a.get("signature") or {}
+        members = [
+            {**m, "ref_span": format_ref_span(m.get("ref_span", ""))}
+            for m in a.get("members", [])
+        ]
+        if search_f:
+            haystack = " ".join([
+                a.get("display_title", ""),
+                *a.get("traditions", []),
+                *(m.get("work_title", "") for m in members),
+                *(m.get("excerpt", "") for m in members),
+                *(t for vals in sig.values() for t in vals),
+                *(ag for m in members for ag in m.get("agents", [])),
+                *(po for m in members for po in m.get("places_objects", [])),
+            ]).lower()
+            if search_f not in haystack:
+                continue
+        items.append({**a, "members": members})
+
+    return {
+        "generated_at": snap.get("generated_at"),
+        "pipeline": snap.get("pipeline"),
+        "counts": snap.get("counts", {}),
+        "traditions": traditions,
+        "items": items,
+    }
+
+
+def handle_traditions_map(store: ReaderStore) -> dict[str, Any]:
+    """Cross-lens structural map across independent traditions derived from archetype profiles."""
+    snap = store.discoveries()
+    tmap = snap.get("tradition_map") or {"traditions": [], "lenses": {}, "cross_lens_divergences": []}
+    return {
+        "generated_at": snap.get("generated_at"),
+        "pipeline": snap.get("pipeline"),
+        "counts": snap.get("counts", {}),
+        **tmap,
+    }
 
 
 def handle_stories(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
@@ -916,6 +991,10 @@ def dispatch(store: ReaderStore, path: str, q: dict[str, str]) -> Any:
         return handle_discoveries(store, q)
     if path == "/api/dossier":
         return handle_dossier(store, q)
+    if path == "/api/archetypes":
+        return handle_archetypes(store, q)
+    if path == "/api/traditions-map":
+        return handle_traditions_map(store)
     if path == "/api/stories":
         return handle_stories(store, q)
     # Research-table endpoints that stay empty until a formal MLflow release is published.

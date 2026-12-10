@@ -7,27 +7,45 @@ import {
 } from "../data/api";
 import { Resource, Select, ViewHeader } from "./SharedUI";
 
-function trackLabel(track: string) {
-  return track.startsWith("A_") ? "Ordered sequence (Track A)" : "Story match (Track B)";
+const LENS_TABS: [string, string][] = [
+  ["", "All lenses"],
+  ["moral", "Theme & moral"],
+  ["plot", "Plot & action"],
+  ["motif", "Concrete motif"],
+];
+
+function sublensLabel(sublens: string, track: string) {
+  if (sublens === "moral_implicit") return "Implicit moral (M8)";
+  if (sublens === "moral_explicit") return "Explicit ethics (M4b)";
+  if (sublens === "plot_ordered" || track.startsWith("A_")) return "Ordered plot (Track A)";
+  if (sublens === "plot_action") return "Action & causal (M3)";
+  if (sublens === "motif_concrete") return "Concrete motif (M6b)";
+  return track;
 }
 
 function splitLabel(split: string) {
-  return split === "held_out" ? "Held-out" : "Development";
+  if (split === "held_out") return "Held-out";
+  if (split === "cross") return "Cross-split";
+  return "Development";
 }
 
 function DiscoveryCard({ item, open }: { item: DiscoverySummary; open: Open }) {
   const metric =
     item.ratio !== null
-      ? `${item.ratio.toFixed(2)}× shuffled null · ${item.n_pairs ?? 0} pairs`
-      : `CSLS ${item.score.toFixed(3)}`;
+      ? `${item.ratio.toFixed(2)}× null · ${item.n_pairs ?? 0} pairs`
+      : `score ${item.score.toFixed(3)}`;
+  const badgeClass =
+    item.split === "held_out"
+      ? "badge badge-heldout"
+      : item.split === "cross"
+        ? "badge badge-mode"
+        : "badge badge-dev";
   return (
     <article className="dossier-card">
       <div className="badge-row">
-        <span className={item.split === "held_out" ? "badge badge-heldout" : "badge badge-dev"}>
-          {splitLabel(item.split)}
-        </span>
+        <span className={badgeClass}>{splitLabel(item.split)}</span>
         <span className="eyebrow">
-          {trackLabel(item.track)} · {metric}
+          {sublensLabel(item.sublens, item.track)} · {metric}
         </span>
       </div>
       <h2>
@@ -38,9 +56,18 @@ function DiscoveryCard({ item, open }: { item: DiscoverySummary; open: Open }) {
       <p className="muted">
         {item.left.tradition} ({item.left.span}) ↔ {item.right.tradition} ({item.right.span})
       </p>
+      {item.evidence.length > 0 && (
+        <div className="chips">
+          {item.evidence.slice(0, 4).map((ev) => (
+            <span key={ev} className="chip">
+              {ev}
+            </span>
+          ))}
+        </div>
+      )}
       {item.shared_concepts.length > 0 && (
         <div className="chips">
-          {item.shared_concepts.map((c) => (
+          {item.shared_concepts.slice(0, 6).map((c) => (
             <span key={c} className="chip chip-shared">
               {c}
             </span>
@@ -64,32 +91,30 @@ function DiscoveryStats({ data }: { data: DiscoveriesResponse }) {
   return (
     <div className="scores">
       <div>
-        <small>Comparative dossiers</small>
+        <small>3-lens dossiers</small>
         <strong>{counts.dossiers}</strong>
       </div>
       <div>
-        <small>Development · Held-out</small>
+        <small>Dev · Held-out · Cross</small>
         <strong>
-          {counts.dev_dossiers} · {counts.held_out_dossiers}
+          {counts.dev_dossiers} · {counts.held_out_dossiers} · {counts.cross_dossiers ?? 0}
         </strong>
       </div>
       <div>
-        <small>Analyzed works</small>
-        <strong>{counts.works}</strong>
+        <small>Traditions · Works</small>
+        <strong>
+          {counts.traditions ?? data.traditions.length} · {counts.works}
+        </strong>
       </div>
       <div>
         <small>Extracted stories</small>
         <strong>{counts.stories}</strong>
       </div>
-      <div>
-        <small>Resumptions</small>
-        <strong>{counts.resumptions}</strong>
-      </div>
     </div>
   );
 }
 
-type FilterState = { split: string; track: string; tradition: string; q: string };
+type FilterState = { split: string; lens: string; tradition: string; q: string };
 
 function DiscoveryFilters({
   filters,
@@ -108,18 +133,9 @@ function DiscoveryFilters({
         change={(v) => setField("split", v)}
         options={[
           ["", "All splits"],
-          ["dev", "Development (17 works)"],
-          ["held_out", "Held-out (10 works)"],
-        ]}
-      />
-      <Select
-        label="Discovery track"
-        value={filters.track}
-        change={(v) => setField("track", v)}
-        options={[
-          ["", "Both tracks"],
-          ["A_ordered_narrative", "Ordered sequences (Track A)"],
-          ["B_story_match", "Story matches (Track B)"],
+          ["dev", "Development"],
+          ["held_out", "Held-out"],
+          ["cross", "Cross-split"],
         ]}
       />
       <Select
@@ -129,12 +145,12 @@ function DiscoveryFilters({
         options={[["", "All traditions"], ...traditions.map((t) => [t, t] as [string, string])]}
       />
       <label>
-        Filter by work, actor or concept
+        Filter by work, actor, concept or evidence
         <input
           type="search"
           value={filters.q}
           onChange={(e) => setField("q", e.target.value)}
-          placeholder="e.g. tower, heart, flood, Demeter"
+          placeholder="e.g. flood, dance, sword, Demeter"
         />
       </label>
     </div>
@@ -144,7 +160,7 @@ function DiscoveryFilters({
 export function DiscoveriesList({ open }: { open: Open }) {
   const [filters, setFilters] = useState<FilterState>({
     split: "",
-    track: "",
+    lens: "",
     tradition: "",
     q: "",
   });
@@ -154,12 +170,23 @@ export function DiscoveriesList({ open }: { open: Open }) {
 
   return (
     <>
-      <ViewHeader title="Cross-tradition discoveries" detail="Unprompted computed comparisons" />
+      <ViewHeader title="3-lens pairwise discoveries" detail="Independent verified comparisons" />
       <p className="muted">
-        Every parallel below was discovered automatically from normalized passages and calibrated
-        geometry without hand-labelled themes or curated parallels. Similarity is structural and
-        textual, never a claim of historical influence.
+        Each comparison is verified under one of three explicit analytical lenses — Theme &amp;
+        Moral, Plot &amp; Action, or Concrete Motif — with rejection rules that drop single-word
+        surface collisions instead of justifying them.
       </p>
+      <div className="tabs" role="group" aria-label="Similarity lens">
+        {LENS_TABS.map(([key, label]) => (
+          <button
+            key={key || "all"}
+            aria-pressed={filters.lens === key}
+            onClick={() => setField("lens", key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <DiscoveryFilters
         filters={filters}
         traditions={query.data?.traditions ?? []}
@@ -170,10 +197,7 @@ export function DiscoveriesList({ open }: { open: Open }) {
           <>
             <DiscoveryStats data={data} />
             {!data.items.length && (
-              <p className="empty-state">
-                No comparative dossiers match these filters yet. Clear a filter or generate the
-                discovery snapshot.
-              </p>
+              <p className="empty-state">No comparative dossiers match these filters.</p>
             )}
             <div className="dossier-grid">
               {data.items.map((item) => (

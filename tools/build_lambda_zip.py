@@ -74,7 +74,11 @@ def verify_zip(zip_path: Path) -> None:
             "r1 = lambda_handler({'httpMethod': 'GET', 'path': '/api/health'}); "
             "assert r1['statusCode'] == 200, r1; "
             "r2 = lambda_handler({'httpMethod': 'GET', 'path': '/api/discoveries'}); "
-            "assert r2['statusCode'] == 200 and json.loads(r2['body'])['counts']['dossiers'] > 0, r2"
+            "assert r2['statusCode'] == 200 and json.loads(r2['body'])['counts']['dossiers'] > 0, r2; "
+            "r3 = lambda_handler({'httpMethod': 'GET', 'path': '/api/archetypes'}); "
+            "assert r3['statusCode'] == 200 and len(json.loads(r3['body'])['items']) > 0, r3; "
+            "r4 = lambda_handler({'httpMethod': 'GET', 'path': '/api/traditions-map'}); "
+            "assert r4['statusCode'] == 200 and len(json.loads(r4['body'])['traditions']) >= 10, r4"
         )
         subprocess.run([sys.executable, "-I", "-c", code], check=True)
 

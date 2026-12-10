@@ -11,9 +11,12 @@ export interface DiscoverySummary {
   id: string;
   split: string;
   track: string;
+  lens: string;
+  sublens: string;
   score: number;
   ratio: number | null;
   n_pairs: number | null;
+  evidence: string[];
   left: DiscoverySideSummary;
   right: DiscoverySideSummary;
   shared_concepts: string[];
@@ -22,11 +25,17 @@ export interface DiscoverySummary {
 }
 export interface DiscoveriesCounts {
   works: number;
+  traditions: number;
   stories: number;
   resumptions: number;
   dossiers: number;
   dev_dossiers: number;
   held_out_dossiers: number;
+  cross_dossiers: number;
+  archetypes: number;
+  moral_archetypes: number;
+  ethics_archetypes: number;
+  motif_archetypes: number;
 }
 export interface DiscoveriesResponse {
   generated_at: string | null;
@@ -87,6 +96,8 @@ export interface DossierComparison {
   right_states: string[];
   left_actors: DossierActor[];
   right_actors: DossierActor[];
+  left_places_objects: DossierActor[];
+  right_places_objects: DossierActor[];
   left_mechanisms: string[];
   right_mechanisms: string[];
 }
@@ -94,15 +105,80 @@ export interface Dossier {
   id: string;
   split: string;
   track: string;
+  lens: string;
+  sublens: string;
   score: number;
   ratio: number | null;
   null_mean: number | null;
   null_max: number | null;
   n_pairs: number | null;
+  evidence: string[];
   left: DossierSide;
   right: DossierSide;
   aligned_pairs: AlignedPassage[];
   comparison: DossierComparison;
+}
+export interface ArchetypeSignature {
+  shared_moral: string[];
+  shared_actions: string[];
+  shared_objects: string[];
+  shared_concepts: string[];
+}
+export interface ArchetypeMember {
+  story_id: string;
+  tradition: string;
+  work_key: string;
+  work_title: string;
+  edition_id: string;
+  ref_span: string;
+  start_unit_id: string;
+  end_unit_id: string;
+  mode: string;
+  weight: number;
+  agents: string[];
+  places_objects: string[];
+  moral_qualities: string[];
+  excerpt: string;
+}
+export interface ArchetypeItem {
+  id: string;
+  lens: string;
+  method: string;
+  display_title: string;
+  display_only_title: boolean;
+  n_traditions: number;
+  traditions: string[];
+  n_stories: number;
+  density: number | null;
+  mean_weight: number | null;
+  signature: ArchetypeSignature;
+  members: ArchetypeMember[];
+}
+export interface ArchetypesResponse {
+  generated_at: string | null;
+  pipeline: string;
+  counts: DiscoveriesCounts;
+  traditions: string[];
+  items: ArchetypeItem[];
+}
+export interface TraditionLensMap {
+  n_components: number;
+  top_tradition_pairs: [string, string, number][];
+  tradition_groups: Record<string, string[]>;
+  affinity_matrix: number[][];
+}
+export interface TraditionDivergence {
+  traditions: [string, string];
+  spread: number;
+  ranks: Record<string, number>;
+}
+export interface TraditionMapResponse {
+  generated_at: string | null;
+  pipeline: string;
+  counts: DiscoveriesCounts;
+  traditions: string[];
+  lenses: Record<string, TraditionLensMap>;
+  cross_lens_divergences: TraditionDivergence[];
 }
 export interface StoryItem {
   id: string;

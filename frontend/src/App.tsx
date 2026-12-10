@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { useResource, type Catalog } from "./data/api";
+import { ArchetypesView } from "./components/Archetypes";
 import { DiscoveriesList } from "./components/Discoveries";
 import { DossierView } from "./components/DossierView";
 import { Library, Reader, Search } from "./components/Library";
 import { Inspector } from "./components/Inspector";
 import { Relations } from "./components/Relations";
 import { EditionStories, StoriesExplorer } from "./components/Stories";
+import { TraditionMapView } from "./components/TraditionMap";
 import { Resource, ViewHeader } from "./components/SharedUI";
 import "./index.css";
 
@@ -49,9 +51,15 @@ function CatalogPage({ id, end, catalog }: { id: string; end: string; catalog: C
 }
 function MainView({ id, end }: { id: string; end: string }) {
   const needsCatalog =
-    id !== "discoveries" && id !== "stories" && !id.startsWith("dossier/");
+    id !== "archetypes" &&
+    id !== "discoveries" &&
+    id !== "traditions" &&
+    id !== "stories" &&
+    !id.startsWith("dossier/");
   const query = useResource<Catalog>("/catalog", {}, needsCatalog);
+  if (id === "archetypes") return <ArchetypesView initialTradition={end} open={go} />;
   if (id === "discoveries") return <DiscoveriesList open={go} />;
+  if (id === "traditions") return <TraditionMapView open={go} />;
   if (id.startsWith("dossier/")) return <DossierView id={id.slice(8)} open={go} />;
   if (id === "stories") return <StoriesExplorer open={go} />;
   return (
@@ -63,19 +71,21 @@ function MainView({ id, end }: { id: string; end: string }) {
 export function App() {
   const hash = useSyncExternalStore(subscribe, () => location.hash);
   const params = new URLSearchParams(hash.slice(1));
-  const id = params.get("id") || "discoveries",
+  const id = params.get("id") || "archetypes",
     end = params.get("end") || "";
   return (
     <div className="shell">
       <aside>
-        <a className="brand" href="#id=discoveries">
+        <a className="brand" href="#id=archetypes">
           Sutra
           <br />
           Orbis Mana
         </a>
         <nav aria-label="Research library">
           {[
-            ["discoveries", "Discoveries"],
+            ["archetypes", "Archetypes"],
+            ["discoveries", "3-lens matches"],
+            ["traditions", "Tradition map"],
             ["stories", "Extracted stories"],
             ["library", "Corpus library"],
             ["search", "Text search"],

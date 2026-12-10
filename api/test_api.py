@@ -163,6 +163,51 @@ def _make_fixture_store(tmp: Path) -> ReaderStore:
                     },
                 }
             ],
+            "archetypes": [
+                {
+                    "id": "arch:moral:01",
+                    "lens": "moral",
+                    "method": "symmetric_nmf",
+                    "display_title": "Primordial Creation",
+                    "display_only_title": True,
+                    "n_traditions": 3,
+                    "traditions": ["Judaism", "Mesoamerican", "Norse"],
+                    "n_stories": 3,
+                    "density": None,
+                    "mean_weight": None,
+                    "signature": {"shared_moral": ["qual:good(3T)"], "shared_actions": [], "shared_objects": [], "shared_concepts": ["light(3T)"]},
+                    "members": [
+                        {
+                            "story_id": "story:gen-jps:0",
+                            "tradition": "Judaism",
+                            "work_key": "gen-jps",
+                            "work_title": "Genesis",
+                            "edition_id": "gen-jps",
+                            "ref_span": "11:1..11:4",
+                            "start_unit_id": "gen-jps/11:1",
+                            "end_unit_id": "gen-jps/11:4",
+                            "mode": "narrative",
+                            "weight": 0.9,
+                            "agents": ["God"],
+                            "places_objects": ["tower"],
+                            "moral_qualities": ["good"],
+                            "excerpt": "And the whole earth was of one language...",
+                        }
+                    ],
+                }
+            ],
+            "tradition_map": {
+                "traditions": ["Judaism", "Norse"],
+                "lenses": {
+                    "moral": {
+                        "n_components": 1,
+                        "top_tradition_pairs": [["Judaism", "Norse", 0.9]],
+                        "tradition_groups": {"1": ["Judaism", "Norse"]},
+                        "affinity_matrix": [[1.0, 0.9], [0.9, 1.0]],
+                    }
+                },
+                "cross_lens_divergences": [],
+            },
         }),
         encoding="utf-8",
     )
@@ -248,6 +293,14 @@ class ReaderApiTest(unittest.TestCase):
         st = dispatch(self.store, "/api/stories", {"edition": "gen-jps"})
         self.assertEqual(len(st["works"]), 1)
         self.assertEqual(st["works"][0]["stories"][0]["mode"], "narrative")
+
+        arch = dispatch(self.store, "/api/archetypes", {"lens": "moral", "q": "light"})
+        self.assertEqual(len(arch["items"]), 1)
+        self.assertEqual(arch["items"][0]["id"], "arch:moral:01")
+
+        tmap = dispatch(self.store, "/api/traditions-map", {})
+        self.assertEqual(tmap["traditions"], ["Judaism", "Norse"])
+        self.assertIn("moral", tmap["lenses"])
 
     def test_lambda_handler_alb_framing(self):
         resp = lambda_handler({"httpMethod": "GET", "path": "/api/health"}, store=self.store)

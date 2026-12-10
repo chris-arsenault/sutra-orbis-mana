@@ -438,6 +438,58 @@ code {
   padding: 0.75rem 1rem;
   margin: 1rem 0;
 }
+.badge-display {
+  background: transparent;
+  border: 1px dashed var(--accent);
+  color: var(--accent);
+}
+.archetype-list {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 1.2rem;
+}
+.archetype-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--green);
+  padding: 1.25rem 1.35rem;
+}
+.archetype-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.member-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 0.85rem 1rem;
+}
+.member-card h3 {
+  font-size: 1.15rem;
+  margin: 0.25rem 0 0.15rem;
+}
+.member-card h3 button {
+  font: inherit;
+}
+.member-excerpt {
+  font: 0.92rem/1.45 var(--serif);
+  color: var(--ink);
+  margin: 0.45rem 0;
+}
+.trad-group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 1rem;
+  margin: 0.9rem 0 1.4rem;
+}
+.affinity-meter {
+  width: 7rem;
+  height: 0.65rem;
+  vertical-align: middle;
+  margin-right: 0.35rem;
+  accent-color: var(--green);
+}
 @media (max-width: 760px) {
   .shell {
     display: block;

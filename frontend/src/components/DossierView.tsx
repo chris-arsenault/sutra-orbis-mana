@@ -8,24 +8,41 @@ import {
 } from "../data/api";
 import { Resource, ViewHeader } from "./SharedUI";
 
-function trackLabel(track: string) {
-  return track.startsWith("A_") ? "Ordered sequence (Track A)" : "Story match (Track B)";
+function trackLabel(sublens: string, track: string) {
+  if (sublens === "moral_implicit") return "Theme & moral · Implicit (M8)";
+  if (sublens === "moral_explicit") return "Theme & moral · Explicit ethics (M4b)";
+  if (sublens === "plot_ordered" || track.startsWith("A_")) return "Plot & action · Ordered sequence";
+  if (sublens === "plot_action") return "Plot & action · Causal graph (M3)";
+  if (sublens === "motif_concrete") return "Concrete motif · Multi-object (M6b)";
+  return track;
 }
 
 function splitLabel(split: string) {
-  return split === "held_out" ? "Held-out" : "Development";
+  if (split === "held_out") return "Held-out";
+  if (split === "cross") return "Cross-split";
+  return "Development";
 }
 
 function modeLabel(mode: string) {
   return mode.replace(/_/g, " ");
 }
 
-function ActorCard({ title, actors }: { title: string; actors: DossierActor[] }) {
+function EntityCard({
+  eyebrow,
+  title,
+  emptyText,
+  actors,
+}: {
+  eyebrow: string;
+  title: string;
+  emptyText: string;
+  actors: DossierActor[];
+}) {
   return (
     <article className="panel-card">
-      <p className="eyebrow">Actors & actions</p>
+      <p className="eyebrow">{eyebrow}</p>
       <h3>{title}</h3>
-      {!actors.length && <p className="muted">No recurring named actors extracted in this span.</p>}
+      {!actors.length && <p className="muted">{emptyText}</p>}
       <ul className="actor-list">
         {actors.map((a) => (
           <li key={a.label}>
@@ -207,6 +224,52 @@ function DossierVocabulary({ d }: { d: Dossier }) {
   );
 }
 
+function DossierEntities({ d }: { d: Dossier }) {
+  const cmp = d.comparison;
+  const hasPlaces =
+    (cmp.left_places_objects?.length ?? 0) > 0 || (cmp.right_places_objects?.length ?? 0) > 0;
+  return (
+    <>
+      <section>
+        <h2>Agents (actors)</h2>
+        <div className="columns">
+          <EntityCard
+            eyebrow="Agents & actions"
+            title={d.left.work_title}
+            emptyText="No recurring agents extracted in this span."
+            actors={cmp.left_actors}
+          />
+          <EntityCard
+            eyebrow="Agents & actions"
+            title={d.right.work_title}
+            emptyText="No recurring agents extracted in this span."
+            actors={cmp.right_actors}
+          />
+        </div>
+      </section>
+      {hasPlaces && (
+        <section>
+          <h2>Places &amp; objects</h2>
+          <div className="columns">
+            <EntityCard
+              eyebrow="Physical setting & objects"
+              title={d.left.work_title}
+              emptyText="No recurring places or objects extracted."
+              actors={cmp.left_places_objects}
+            />
+            <EntityCard
+              eyebrow="Physical setting & objects"
+              title={d.right.work_title}
+              emptyText="No recurring places or objects extracted."
+              actors={cmp.right_places_objects}
+            />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
 function DossierBody({ d, open }: { d: Dossier; open: Open }) {
   const cmp = d.comparison;
   return (
@@ -216,17 +279,20 @@ function DossierBody({ d, open }: { d: Dossier; open: Open }) {
       </p>
       <ViewHeader
         title={`${d.left.work_title} ↔ ${d.right.work_title}`}
-        detail={`${splitLabel(d.split)} · ${trackLabel(d.track)}`}
+        detail={`${splitLabel(d.split)} · ${trackLabel(d.sublens, d.track)}`}
       />
+      {d.evidence.length > 0 && (
+        <div className="chips">
+          {d.evidence.map((ev) => (
+            <span key={ev} className="chip chip-shared">
+              {ev}
+            </span>
+          ))}
+        </div>
+      )}
       <DossierScoreStrip d={d} />
       <DossierVocabulary d={d} />
-      <section>
-        <h2>Discrete actors</h2>
-        <div className="columns">
-          <ActorCard title={d.left.work_title} actors={cmp.left_actors} />
-          <ActorCard title={d.right.work_title} actors={cmp.right_actors} />
-        </div>
-      </section>
+      <DossierEntities d={d} />
       <AlignedPairsTable
         pairs={d.aligned_pairs}
         leftTitle={d.left.work_title}
