@@ -201,6 +201,56 @@ class EntitiesAndActorsTests(unittest.TestCase):
         self.assertEqual(cmp["left_only_concepts"], ["safe"])
         self.assertEqual(cmp["right_only_concepts"], ["quiet"])
 
+    def test_mention_summary_and_entity_classification_filters_noise(self):
+        # "a tower with tile and stone, which they meant..." -> head='tower' (NOUN), not the full clause.
+        s_tower = sentence(
+            ("a", "a", "DET", 2, "det"),
+            ("tower", "tower", "NOUN", 0, "root"),
+            ("with", "with", "ADP", 4, "case"),
+            ("stone", "stone", "NOUN", 2, "nmod"),
+            ("which", "which", "PRON", 7, "obj"),
+            ("they", "they", "PRON", 7, "nsubj"),
+            ("built", "build", "VERB", 2, "acl:relcl"),
+        )
+        upos, lemma, phrase = entities._mention_summary(0, s_tower[-1]["end"], [s_tower])
+        self.assertEqual((upos, lemma, phrase), ("NOUN", "tower", "tower"))
+
+        # "he who was foremost" -> head='he' (PRON) -> excluded as pronoun.
+        s_rel = sentence(
+            ("he", "he", "PRON", 0, "root"),
+            ("who", "who", "PRON", 4, "nsubj"),
+            ("was", "be", "AUX", 4, "cop"),
+            ("foremost", "foremost", "ADJ", 1, "acl:relcl"),
+        )
+        self.assertEqual(entities._mention_summary(0, s_rel[-1]["end"], [s_rel]), ("PRON", "he", ""))
+
+        # Verify build_actors + span_signature separate agents from places/objects and drop pronouns/abstracts.
+        parsed = {
+            "edition_id": "prose-edda",
+            "chains": [
+                {"id": 1, "label": "God", "type": "PERSON", "evidence": {"names": ["god"], "head_phrases": ["God"], "head_lemmas": ["god"], "head_upos": "PROPN", "non_pronoun_mentions": 3}},
+                {"id": 2, "label": "themselves", "type": None, "evidence": {"names": [], "head_phrases": [], "head_lemmas": [], "head_upos": "PRON", "non_pronoun_mentions": 0}},
+                {"id": 3, "label": "he who was foremost", "type": None, "evidence": {"names": [], "head_phrases": [], "head_lemmas": [], "head_upos": "PRON", "non_pronoun_mentions": 0}},
+                {"id": 4, "label": "tower", "type": None, "evidence": {"names": [], "head_phrases": ["tower"], "head_lemmas": ["tower"], "head_upos": "NOUN", "non_pronoun_mentions": 4}},
+                {"id": 5, "label": "pride", "type": None, "evidence": {"names": [], "head_phrases": ["pride"], "head_lemmas": ["pride"], "head_upos": "NOUN", "non_pronoun_mentions": 3}},
+                {"id": 6, "label": "Babylon", "type": "GPE", "evidence": {"names": ["babylon"], "head_phrases": ["Babylon"], "head_lemmas": ["babylon"], "head_upos": "PROPN", "non_pronoun_mentions": 3}},
+            ],
+            "mentions": [
+                ("u1", 0, 3, 1, "God", "PERSON"), ("u2", 0, 3, 1, "God", "PERSON"),
+                ("u1", 4, 14, 2, "themselves", None), ("u2", 4, 14, 2, "themselves", None),
+                ("u1", 15, 34, 3, "he who was foremost", None), ("u2", 15, 34, 3, "he who was foremost", None),
+                ("u1", 35, 80, 4, "a tower with tile and stone, which they built", None), ("u2", 35, 40, 4, "tower", None),
+                ("u1", 81, 92, 5, "their pride", None), ("u2", 81, 92, 5, "their pride", None),
+                ("u1", 93, 100, 6, "Babylon", "GPE"), ("u2", 93, 100, 6, "Babylon", "GPE"),
+            ],
+            "events": [],
+            "appositions": [],
+            "concepts": [("pride", 3), ("tower", 4)],
+        }
+        sig = actors.span_signature("Prose Edda", [{"id": "u1", "text": "God saw the tower.", "ref_span": "1", "words": 4}], parsed)
+        self.assertEqual([a["label"] for a in sig["top_actors"]], ["God"])
+        self.assertEqual({p["label"] for p in sig["top_places_objects"]}, {"tower", "Babylon"})
+
 
 class DossierPipelineTests(unittest.TestCase):
     def test_short_begot_genealogy_is_classified_as_catalogue(self):

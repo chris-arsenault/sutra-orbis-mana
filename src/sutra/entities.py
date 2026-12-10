@@ -133,6 +133,60 @@ def _span_words(start, stop, sentences):
     return []
 
 
+def _mention_summary(start, stop, sentences):
+    """Syntactic summary of [start, stop) from UD parse: (upos, head_lemma, compact_phrase).
+
+    Collapses relative clauses, prepositional modifiers, and possessives down to a short head
+    noun phrase (e.g. 'a tower with tile and stone, which...' -> 'tower', 'their pride' -> 'pride')
+    and flags pronoun/determiner heads ('themselves', 'he who was foremost') as 'PRON'.
+    """
+    ws = _span_words(start, stop, sentences)
+    if not ws:
+        return None, "", ""
+    ids = {w["id"] for w in ws}
+    roots = [w for w in ws if w["head"] not in ids]
+    head = roots[0] if roots else ws[-1]
+    upos = head["upos"]
+    lemma = (head.get("lemma") or head["text"]).lower()
+
+    if upos in ("PRON", "DET"):
+        return "PRON", lemma, ""
+
+    if upos == "PROPN":
+        part_ids = {head["id"]}
+        changed = True
+        while changed:
+            changed = False
+            for w in ws:
+                if (
+                    w["id"] not in part_ids
+                    and w["head"] in part_ids
+                    and w["upos"] == "PROPN"
+                    and w["deprel"] in ("flat", "compound", "fixed")
+                ):
+                    part_ids.add(w["id"])
+                    changed = True
+        phrase = " ".join(w["text"] for w in ws if w["id"] in part_ids)
+        return "PROPN", lemma, phrase
+
+    if upos == "NOUN":
+        part_ids = {head["id"]}
+        # Keep tight nominal compounds (e.g. 'Blood River', 'sea-fowl') and at most 1 pre-head amod.
+        for w in ws:
+            if w["head"] == head["id"] and w["deprel"] in ("compound", "flat", "fixed") and w["upos"] in ("NOUN", "PROPN"):
+                part_ids.add(w["id"])
+        amods = [
+            w for w in ws
+            if w["head"] == head["id"] and w["deprel"] == "amod" and w["id"] < head["id"] and w["upos"] == "ADJ"
+        ]
+        if amods:
+            part_ids.add(amods[-1]["id"])
+        phrase = " ".join(w["text"] for w in ws if w["id"] in part_ids)
+        return "NOUN", lemma, phrase
+
+    return upos, lemma, ""
+
+
 def _mention_head(start, stop, sentences):
     """Syntactic head word of [start, stop) from the UD parse, plus its proper compound/flat tokens."""
     ws = _span_words(start, stop, sentences)
@@ -229,6 +283,7 @@ def read(units, annotator, max_chars):
                    and not any(a <= c and d <= b or c <= a and b <= d for c, d in covered)]
         for chain in groups:
             mentions, names, types, located, commons = [], Counter(), Counter(), [], Counter()
+            head_phrases, head_lemmas, head_upos = Counter(), Counter(), Counter()
             for a, z in chain:
                 where = _locate(block, a, z)
                 if not where:
@@ -239,6 +294,13 @@ def read(units, annotator, max_chars):
                 kind = next((t for (c, d), t in entity_types.items() if t not in QUANTITIES and a <= c and d <= z), None)
                 mentions.append((unit, s, e, text[a:z], kind))
                 located.append((a, z))
+                m_upos, m_lemma, m_phrase = _mention_summary(a, z, found.get("sentences") or [])
+                if m_upos:
+                    head_upos[m_upos] += 1
+                if m_phrase:
+                    head_phrases[m_phrase] += 1
+                if m_upos in ("PROPN", "NOUN") and m_lemma:
+                    head_lemmas[m_lemma] += 1
                 if key := _names(a, z, found["proper"], text, found.get("sentences")):
                     names[key] += 1
                 elif ckey := _common_key(a, z, text, found.get("sentences")):
@@ -246,7 +308,7 @@ def read(units, annotator, max_chars):
                 if kind:
                     types[kind] += 1
             if mentions:
-                local.append((len(local), mentions, names, types, commons, b))
+                local.append((len(local), mentions, names, types, commons, b, head_phrases, head_lemmas, head_upos))
                 spans.append((b, located))
     # Chains of different blocks that share a canonical proper-noun head are one participant.
     # Recurring definite common-noun objects (e.g. 'the ark', 'the earth', >=2 mentions in a block)
@@ -260,7 +322,7 @@ def read(units, annotator, max_chars):
         return i
 
     by_name, by_common, linked = {}, {}, defaultdict(set)
-    for i, _, names, _, commons, blk in local:
+    for i, _, names, _, commons, blk, *_ in local:
         if names:
             # Link cross-block ONLY on the chain's dominant proper name (>= 50% of its proper-head
             # mentions) so a single noisy coref attachment inside one block cannot transitively
@@ -296,18 +358,32 @@ def read(units, annotator, max_chars):
     order = sorted(groups.values(), key=lambda g: min(g))
     for cid, members in enumerate(order, 1):
         names, types, texts_ = Counter(), Counter(), Counter()
+        phrases, lemmas, upos_counts = Counter(), Counter(), Counter()
         for i in members:
-            _, ms, n, t, _, _ = local[i]
+            _, ms, n, t, _, _, hp, hl, hu = local[i]
             names.update(n)
             types.update(t)
+            phrases.update(hp)
+            lemmas.update(hl)
+            upos_counts.update(hu)
             texts_.update(m[3] for m in ms)
             mentions.extend((u, s, e, cid, text, kind) for u, s, e, text, kind in ms)
             block, located = spans[i]
             in_block[block] += [(a, z, cid) for a, z in located]
-        label = _label(names, texts_)
+        label = _label(names, texts_, phrases)
+        dominant_upos = (
+            "PROPN" if upos_counts["PROPN"] > 0
+            else "NOUN" if upos_counts["NOUN"] > 0
+            else "PRON" if upos_counts["PRON"] > 0
+            else None
+        )
         chains.append({"id": cid, "label": label, "type": types.most_common(1)[0][0] if types else None,
                        "evidence": {"block_chains": len(members), "names": sorted(names),
-                                    "linked_by": sorted(n for n in names if len(linked.get(n, ())) > 1)}})
+                                    "linked_by": sorted(n for n in names if len(linked.get(n, ())) > 1),
+                                    "head_phrases": [p for p, _ in phrases.most_common(6)],
+                                    "head_lemmas": [lm for lm, _ in lemmas.most_common(6)],
+                                    "head_upos": dominant_upos,
+                                    "non_pronoun_mentions": upos_counts["PROPN"] + upos_counts["NOUN"]}})
     events, unplaced = [], 0
     for b, (block, found) in enumerate(zip(parts, annotations)):
         placed, unplaced_here = _events(block, found.get("sentences") or [], in_block[b], len(events) + 1)
@@ -362,12 +438,18 @@ def load_events(db, run, edition):
                                 "WHERE run=? AND edition_id=? ORDER BY id", (run, edition))]
 
 
-def _label(names, texts):
-    """The most frequent mention text that spells the chain's most frequent proper name, else the
-    most frequent mention text."""
+def _label(names, texts, head_phrases=None):
+    """Compact label for a chain: prefers proper-noun head, else most frequent compact nominal head,
+    falling back to raw mention text only when no parse head is available."""
+    head_phrases = head_phrases or Counter()
     if names:
         name = names.most_common(1)[0][0]
+        spelled_hp = Counter({t: n for t, n in head_phrases.items() if name in t.lower()})
+        if spelled_hp:
+            return spelled_hp.most_common(1)[0][0]
         spelled = Counter({t: n for t, n in texts.items() if name in t.lower()})
         if spelled:
             return spelled.most_common(1)[0][0]
+    if head_phrases:
+        return head_phrases.most_common(1)[0][0]
     return texts.most_common(1)[0][0]
