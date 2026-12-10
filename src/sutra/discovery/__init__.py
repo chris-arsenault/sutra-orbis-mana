@@ -12,4 +12,5 @@ shared by experiment modules (sutra/experiments) and the compose and parallels b
   ranking      rank fusion, redundancy collapse and diversity
   metrics      boundary, composition, retrieval and alignment evaluation
   recipe       default parameters and the intrinsic and comparative pipelines
+  lenses       three-lens discovery (moral, plot/action, motif), multi-tradition clusters and tradition maps
 """
