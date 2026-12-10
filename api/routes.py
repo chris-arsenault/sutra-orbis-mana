@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from sutra import catalog
 from sutra.research import metrics
 
 from .store import ReaderStore
@@ -185,9 +186,11 @@ def handle_catalog(store: ReaderStore) -> dict[str, Any]:
                 seen_gaps.add(g)
                 gaps.append(str(g))
 
+    roster = store.roster()
     return {
         "editions": editions,
-        "roster": store.roster(),
+        "traditions": catalog.build_hierarchy(editions, roster),
+        "roster": roster,
         "missing": [],
         "gaps": gaps,
         "failures": [],

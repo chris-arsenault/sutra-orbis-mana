@@ -11,6 +11,7 @@ on:
       - frontend/**
       - infrastructure/terraform/**
       - tools/build_lambda_zip.py
+      - src/sutra/catalog.py
       - src/sutra/research.py
       - src/sutra/initial.py
       - src/sutra/uc.py
@@ -138,6 +139,7 @@ jobs:
           with urlopen("https://api.sutra.ahara.io/api/catalog", timeout=60) as r:
               cat = json.loads(r.read())
               assert len(cat["editions"]) >= 50
+              assert len([t for t in cat["traditions"] if t["source_count"] > 0]) >= 16
           with urlopen("https://sutra.ahara.io/", timeout=15) as r:
               assert r.status == 200
           print(f"Live smoke OK: {len(cat['editions'])} editions, {len(arch['items'])} archetypes, {disc['counts']['dossiers']} dossiers, {disc['counts']['stories']} stories")

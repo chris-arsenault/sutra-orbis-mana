@@ -93,8 +93,50 @@ export interface Span {
   note: string;
   kind: string;
 }
+export interface CatalogSource extends Edition {
+  part_label: string;
+  part_order: number;
+  canonical_part: string;
+}
+export interface CatalogVersion {
+  id: string;
+  label: string;
+  language: string;
+  is_primary_analysis: boolean;
+  source_count: number;
+  readable: number;
+  indexed: number;
+  splits: string[];
+  canonical_parts: string[];
+  sources: CatalogSource[];
+}
+export interface CatalogText {
+  id: string;
+  title: string;
+  tradition: string;
+  lineage: string;
+  version_count: number;
+  source_count: number;
+  readable: number;
+  indexed: number;
+  languages: string[];
+  has_overlapping_versions: boolean;
+  versions: CatalogVersion[];
+}
+export interface CatalogTradition {
+  tradition: string;
+  lineage: string;
+  notes: string;
+  structure: string;
+  text_count: number;
+  version_count: number;
+  source_count: number;
+  readable: number;
+  texts: CatalogText[];
+}
 export interface Catalog {
   roster: { tradition: string; families: string[]; notes: string; structure: string }[];
+  traditions: CatalogTradition[];
   editions: Edition[];
   gaps: string[];
   failures: { edition_id: string; error: string }[];

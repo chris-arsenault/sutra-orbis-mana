@@ -1,118 +1,50 @@
 import { useState } from "react";
 import { useResource, type Catalog, type Open, type Section, type Unit } from "../data/api";
 import { formatSectionLabel } from "../data/format";
+import { CorpusHierarchy } from "./CorpusHierarchy";
 import { PassageText, Resource, Select, ViewHeader } from "./SharedUI";
 
 export function Library({ catalog, open }: { catalog: Catalog; open: Open }) {
   const [filter, setFilter] = useState("");
   const [tradition, setTradition] = useState("");
-  const traditions = catalog.roster.map((e) => e.tradition);
-  const matches = catalog.editions.filter(
-    (e) =>
-      (!tradition || tradition === e.tradition) &&
-      [e.work, e.edition, e.tradition, e.language]
-        .join(" ")
-        .toLowerCase()
-        .includes(filter.toLowerCase())
-  );
+  const traditions = catalog.traditions.map((e) => e.tradition);
   return (
     <>
-      <ViewHeader title="Corpus library" detail="Sources & coverage" />
-      <Select
-        label="Tradition"
-        value={tradition}
-        change={setTradition}
-        options={[["", "All traditions"], ...traditions.map((t) => [t, t] as [string, string])]}
+      <ViewHeader
+        title="Corpus library"
+        detail="Tradition → Text → Version → Source"
       />
-      <label>
-        Find an edition
-        <input
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Work, tradition, language or translator"
-        />
-      </label>
-      <TraditionCoverage catalog={catalog} tradition={tradition} />
-      <p>
-        {new Set(matches.map((e) => e.work)).size} work titles · {matches.length} work-editions ·{" "}
-        {matches.reduce((sum, e) => sum + e.readable, 0).toLocaleString()} readable records across
-        the selected editions
+      <p className="muted">
+        Organized into four clean layers: traditions contain canonical texts, texts hold one or more
+        versions (translations or original-language witnesses), and versions roll up their raw
+        ingested source files (tablets, books, volumes). Overlapping versions share canonical part
+        keys so duplicate verses never double-count in discovery.
       </p>
-      {catalog.missing.map((e) => (
-        <p className="error" key={e.tradition + e.work + e.edition}>
-          {e.tradition} · {e.work} · {e.edition} · awaiting acquisition
-        </p>
-      ))}
-      <div className="editions">
-        {matches.map((e) => (
-          <article key={e.id}>
-            <p className="eyebrow">
-              {e.tradition} · {e.language}
-            </p>
-            <h2>
-              <button onClick={() => open("edition/" + e.id)}>{e.work}</button>
-            </h2>
-            <p>{e.edition}</p>
-            <small>
-              {e.facsimile
-                ? e.total + " manuscript images"
-                : e.readable.toLocaleString() + " readable"}{" "}
-              ·{" "}
-              {e.expected === null
-                ? "Source inventory pending"
-                : `${e.total.toLocaleString()} of ${e.expected.toLocaleString()} source references`}{" "}
-              · {e.facsimile ? "Digitization order" : e.total - e.readable + " blank"} ·{" "}
-              {e.indexed > 0
-                ? `${e.indexed.toLocaleString()} indexed for similarity`
-                : "Literal search"}{" "}
-              · {e.status}
-            </small>
-          </article>
-        ))}
+      <div className="filters">
+        <Select
+          label="Tradition"
+          value={tradition}
+          change={setTradition}
+          options={[["", "All traditions"], ...traditions.map((t) => [t, t] as [string, string])]}
+        />
+        <label>
+          Find text, version, book or source
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="e.g. Gilgamesh, King James, Genesis, Tablet XI"
+          />
+        </label>
       </div>
-      {!matches.length && (
-        <p className="empty-state">No matching editions. Try another work or tradition.</p>
-      )}
+      <CorpusHierarchy
+        traditions={catalog.traditions}
+        selectedTradition={tradition}
+        filter={filter}
+        open={open}
+      />
       <CoverageNotes catalog={catalog} />
     </>
-  );
-}
-
-function TraditionCoverage({ catalog, tradition }: { catalog: Catalog; tradition: string }) {
-  return (
-    <details open={!!tradition}>
-      <summary>Source families in the corpus plan</summary>
-      {catalog.roster
-        .filter((r) => !tradition || r.tradition === tradition)
-        .map((row) => (
-          <section key={row.tradition}>
-            <h3>{row.tradition}</h3>
-            <p>{row.notes}</p>
-            <ul>
-              {row.families.map((f) => {
-                const books = catalog.editions.filter(
-                  (e) =>
-                    e.tradition === row.tradition &&
-                    e.family === f &&
-                    (e.readable > 0 || e.facsimile)
-                );
-                const records = books.reduce((sum, e) => sum + e.readable, 0);
-                const scans = books.reduce((sum, e) => sum + (e.facsimile ? e.total : 0), 0);
-                return (
-                  <li key={f}>
-                    <strong>{f}</strong> ·{" "}
-                    {books.length
-                      ? `${books.length} acquired work-editions · ${records.toLocaleString()} readable records`
-                      : "No acquired text"}
-                    {scans > 0 && ` · ${scans} manuscript images`}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
-    </details>
   );
 }
 

@@ -233,6 +233,10 @@ class ReaderApiTest(unittest.TestCase):
     def test_catalog_sections_units_search(self):
         cat = dispatch(self.store, "/api/catalog", {})
         self.assertEqual(len(cat["editions"]), 2)
+        self.assertEqual(sum(1 for t in cat["traditions"] if t["text_count"] > 0), 2)
+        jud = next(t for t in cat["traditions"] if t["tradition"] == "Judaism")
+        self.assertEqual(jud["texts"][0]["title"], "Hebrew Bible (Tanakh)")
+        self.assertEqual(jud["texts"][0]["versions"][0]["sources"][0]["canonical_part"], "bible:genesis")
         gen = next(e for e in cat["editions"] if e["id"] == "gen-jps")
         self.assertEqual(gen["indexed"], 2)
         self.assertEqual(gen["split"], "dev")

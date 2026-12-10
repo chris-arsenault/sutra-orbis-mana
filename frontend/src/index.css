@@ -682,6 +682,66 @@ code {
   padding-top: 1.2rem;
   border-top: 1px solid var(--line);
 }
+.tradition-section {
+  padding: 1.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.tradition-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.8rem;
+}
+.tradition-head h2 {
+  margin: 0.15rem 0 0.3rem;
+}
+.text-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+  gap: 1.2rem;
+  margin-top: 0.9rem;
+}
+.text-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--green);
+  padding: 1.05rem 1.2rem;
+}
+.version-list {
+  display: grid;
+  gap: 0.9rem;
+  margin-top: 0.9rem;
+}
+.version-block {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 0.8rem 0.95rem;
+}
+.part-chip {
+  color: var(--green);
+  font-weight: 600;
+}
+.part-chip:hover {
+  background: var(--pale);
+  border-color: var(--green);
+}
+.provenance-drawer {
+  margin: 0.5rem 0 0;
+  font-size: 0.86rem;
+}
+.source-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+}
+.source-list li {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.source-list li:last-child {
+  border-bottom: 0;
+}
 @media (max-width: 760px) {
   .shell {
     display: block;
