@@ -918,19 +918,31 @@ def cluster_archetypes_nmf(
     min_edge: float = 0.05,
     min_loading: float = 0.30,
     min_traditions: int = 3,
+    balance_traditions: bool = True,
     n_iter: int = 250,
     exclude_abrahamic_internal: bool = True,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Soft overlapping multi-tradition archetypes via Symmetric NMF on cross-tradition affinity."""
+    """Soft overlapping multi-tradition archetypes via Symmetric NMF on cross-tradition affinity.
+
+    When `balance_traditions=True` (default), edge weights are scaled by `mean_count / sqrt(n_ti * n_tj)`
+    so large canons (e.g. 140-story books) do not absorb all NMF components at the expense of smaller
+    8-to-12-story traditions.
+    """
     fscores = _pair_float_map(pair_scores)
     n = len(stories)
+    t_counts = Counter(s["tradition"] for s in stories)
+    mean_c = (sum(t_counts.values()) / max(len(t_counts), 1)) if t_counts else 1.0
+
     A = np.zeros((n, n), dtype=np.float32)
     for (i, j), v in fscores.items():
         if v > min_edge and valid_cross_tradition_pair(
             stories[i], stories[j], exclude_abrahamic_internal=exclude_abrahamic_internal
         ):
-            A[i, j] = v
+            w = v
+            if balance_traditions:
+                w = v * (mean_c / math.sqrt(t_counts[stories[i]["tradition"]] * t_counts[stories[j]["tradition"]]))
+            A[i, j] = w
 
     if float(A.max()) <= 0.0 or n < min_traditions:
         return {"clusters": [], "loadings": np.zeros((n, 0), dtype=np.float64)}

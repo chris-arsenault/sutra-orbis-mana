@@ -237,6 +237,28 @@ class TestLenses(unittest.TestCase):
         self.assertNotIn((0, 2), all_scores)
         self.assertIn((0, 4), all_scores)
 
+    def test_tradition_balanced_nmf_preserves_small_tradition_archetype(self) -> None:
+        # 2 giant traditions (15 stories each) with dense pair block vs 3 small traditions (1 story each) forming a 3T clique
+        stories = (
+            [_story(f"bigA{i}", "Shinto", "sh") for i in range(15)]
+            + [_story(f"bigB{i}", "Islam", "is") for i in range(15)]
+            + [
+                _story("sm0", "Taoism", "dao"),
+                _story("sm1", "Buddhism", "dham"),
+                _story("sm2", "Hinduism", "gita"),
+            ]
+        )
+        scores: dict[tuple[int, int], float] = {}
+        for i in range(15):
+            for j in range(15, 30):
+                scores[(i, j)] = scores[(j, i)] = 0.35
+        for a, b in ((30, 31), (30, 32), (31, 32)):
+            scores[(a, b)] = scores[(b, a)] = 0.35
+
+        bal = lenses.cluster_archetypes_nmf(stories, scores, k=2, min_edge=0.05, min_traditions=3, balance_traditions=True)
+        self.assertEqual(len(bal["clusters"]), 1)
+        self.assertEqual(bal["clusters"][0]["traditions"], ["Buddhism", "Hinduism", "Taoism"])
+
 
 if __name__ == "__main__":
     unittest.main()
