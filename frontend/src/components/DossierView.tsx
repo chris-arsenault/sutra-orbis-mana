@@ -3,6 +3,7 @@ import {
   type Dossier,
   type DossierActor,
   type DossierSide,
+  type MatchSynopsis,
   type Open,
   useResource,
 } from "../data/api";
@@ -270,6 +271,37 @@ function DossierEntities({ d }: { d: Dossier }) {
   );
 }
 
+function MatchSynopsisPanel({ synopsis }: { synopsis: MatchSynopsis | null }) {
+  if (!synopsis) return null;
+  return (
+    <section className="callout-box synopsis-panel" aria-label="Match synopsis">
+      <div className="badge-row">
+        <span
+          className="badge badge-display"
+          title="Post-processing reading aid generated after analysis; never used in scoring, edges, or clustering."
+        >
+          Display-only synopsis
+        </span>
+        <span className="muted-inline">
+          Post-analysis explanation ({synopsis.generated_by}) · not used in scoring
+        </span>
+      </div>
+      <h2>{synopsis.headline}</h2>
+      <p className="synopsis-summary">{synopsis.summary}</p>
+      <div className="synopsis-grid">
+        <div>
+          <small>Why this lens matched them</small>
+          <p>{synopsis.why_matched}</p>
+        </div>
+        <div>
+          <small>Where they diverge</small>
+          <p>{synopsis.key_difference}</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function DossierBody({ d, open }: { d: Dossier; open: Open }) {
   const cmp = d.comparison;
   return (
@@ -291,6 +323,7 @@ function DossierBody({ d, open }: { d: Dossier; open: Open }) {
         </div>
       )}
       <DossierScoreStrip d={d} />
+      <MatchSynopsisPanel synopsis={d.synopsis} />
       <DossierVocabulary d={d} />
       <DossierEntities d={d} />
       <AlignedPairsTable

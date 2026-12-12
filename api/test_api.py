@@ -156,6 +156,14 @@ def _make_fixture_store(tmp: Path) -> ReaderStore:
                         "units": [{"id": "prose-edda::a1", "ref": "1", "text": "Great tower.", "words": 2, "source_unit_id": "prose-edda/1", "source_unit_ids": ["prose-edda/1"]}],
                     },
                     "aligned_pairs": [],
+                    "synopsis": {
+                        "headline": "A hubristic tower triggers the confusion of tongues",
+                        "summary": "Genesis 11 and the Prose Edda prologue both describe humanity building a sky-reaching tower and having its unified speech divided.",
+                        "why_matched": "Ordered narrative alignment matched the step-by-step sequence of tower construction, divine intervention, and linguistic scattering.",
+                        "key_difference": "Genesis frames the tower as a rebellion against God's command to fill the earth, whereas Snorri presents it as post-flood euhemeristic history.",
+                        "display_only": True,
+                        "generated_by": "test-fixture",
+                    },
                     "comparison": {
                         "shared_concepts": ["tower", "earth"],
                         "left_actors": [{"label": "Lord", "mentions": 2, "epithets": [], "does": ["scatter"], "undergoes": [], "states": []}],
@@ -286,13 +294,15 @@ class ReaderApiTest(unittest.TestCase):
         self.assertGreater(first["scores"]["pooled"], 0.8)
 
     def test_discoveries_dossier_and_stories(self):
-        disc = dispatch(self.store, "/api/discoveries", {"split": "dev", "q": "tower"})
+        disc = dispatch(self.store, "/api/discoveries", {"split": "dev", "q": "hubristic"})
         self.assertEqual(len(disc["items"]), 1)
+        self.assertTrue(disc["items"][0]["synopsis"]["display_only"])
         did = disc["items"][0]["id"]
 
         d = dispatch(self.store, "/api/dossier", {"id": did})
         self.assertEqual(d["left"]["work_key"], "gen-jps")
         self.assertIn("tower", d["comparison"]["shared_concepts"])
+        self.assertEqual(d["synopsis"]["headline"], "A hubristic tower triggers the confusion of tongues")
 
         st = dispatch(self.store, "/api/stories", {"edition": "gen-jps"})
         self.assertEqual(len(st["works"]), 1)

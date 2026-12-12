@@ -1,3 +1,11 @@
+export interface MatchSynopsis {
+  headline: string;
+  summary: string;
+  why_matched: string;
+  key_difference: string;
+  display_only: boolean;
+  generated_by: string;
+}
 export interface DiscoverySideSummary {
   work_key: string;
   work_title: string;
@@ -17,6 +25,7 @@ export interface DiscoverySummary {
   ratio: number | null;
   n_pairs: number | null;
   evidence: string[];
+  synopsis: MatchSynopsis | null;
   left: DiscoverySideSummary;
   right: DiscoverySideSummary;
   shared_concepts: string[];
@@ -113,6 +122,7 @@ export interface Dossier {
   null_max: number | null;
   n_pairs: number | null;
   evidence: string[];
+  synopsis: MatchSynopsis | null;
   left: DossierSide;
   right: DossierSide;
   aligned_pairs: AlignedPassage[];

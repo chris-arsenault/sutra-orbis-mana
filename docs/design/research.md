@@ -2,7 +2,7 @@
 
 Sutra Orbis Mana discovers computed, source-grounded comparisons across historical religious traditions—at both passage and multi-passage narrative scales. Comparisons must be traceable to exact source editions, never hand-labelled narratives, theme tags, or curated parallels. Similarity is never presented as historical influence.
 
-Chat models do not perform analysis (accounts, contrast, boundary judgment, relations, or labels/features fed into any analytical step). Analysis uses custom algorithms built from known techniques; Claude in Claude Code sessions is used only for translation on the researcher's subscription. Post-processing display-only naming (assigning human-readable presentation titles to already-computed clusters or corpus views after analysis is frozen, never fed back into any algorithm) is permitted strictly for UI display.
+Chat models do not perform analysis (accounts, contrast, boundary judgment, relations, or labels/features fed into any analytical step). Analysis uses custom algorithms built from known techniques; Claude in Claude Code sessions is used only for translation on the researcher's subscription. Post-processing display-only annotations—assigning human-readable presentation titles to already-computed clusters or corpus views, and writing plain-English synopses/explanations of already-computed matches after analysis is frozen—are permitted strictly for UI display, must be badged as display-only, and are never fed back into any algorithm, score, edge, or clustering step.
 
 ## How experiments work here
 

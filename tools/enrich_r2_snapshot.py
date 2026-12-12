@@ -5,10 +5,11 @@ traditions) plus cached Stanza UD+NER parses and `M8` Moral-Instruction embeddin
 validated `sutra.discovery.lenses` pipeline (zero OpenRouter calls, zero Databricks compute),
 and writes `.local/discoveries.json` and `api/data/discoveries.json.gz`.
 
-Note on display titles:
+Note on display annotations:
   All clusters, edges, scores, signatures, and tradition maps are 100% algorithmic and zero-LLM.
-  Optional `display_title` strings are strictly post-processing UI labels keyed by stable
-  computed anchor sets and are never read by any analytical function.
+  Optional `display_title` strings and `synopsis` objects (loaded from `api/data/match_synopses.json`)
+  are strictly post-processing UI aids keyed by stable computed IDs and are never read by any
+  analytical function.
 """
 
 from __future__ import annotations
@@ -215,16 +216,79 @@ def _story_units_slice(
     return out
 
 
+def _load_synopses(path: Path) -> tuple[dict[str, dict[str, Any]], dict[tuple[str, str, str], dict[str, Any]]]:
+    """Load display-only match synopses keyed by dossier ID and (sublens, left_story_id, right_story_id)."""
+    if not path.is_file():
+        return {}, {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    entries = raw.get("dossiers", raw) if isinstance(raw, dict) else {}
+    by_id: dict[str, dict[str, Any]] = {}
+    by_pair: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for did, item in entries.items():
+        if not isinstance(item, dict) or not item.get("headline"):
+            continue
+        clean = {
+            "headline": str(item["headline"]).strip(),
+            "summary": str(item.get("summary", "")).strip(),
+            "why_matched": str(item.get("why_matched", "")).strip(),
+            "key_difference": str(item.get("key_difference", "")).strip(),
+            "display_only": True,
+            "generated_by": str(item.get("generated_by", "curated-display")).strip(),
+        }
+        by_id[did] = clean
+        sublens = str(item.get("sublens", "")).strip()
+        lsid = str(item.get("left_story_id", "")).strip()
+        rsid = str(item.get("right_story_id", "")).strip()
+        if sublens and lsid and rsid:
+            by_pair[(sublens, lsid, rsid)] = clean
+            by_pair[(sublens, rsid, lsid)] = clean
+    return by_id, by_pair
+
+
+def _attach_synopses(dossiers: list[dict[str, Any]], synopses_path: Path) -> int:
+    by_id, by_pair = _load_synopses(synopses_path)
+    attached = 0
+    for d in dossiers:
+        syn = by_id.get(d["id"])
+        if syn is None:
+            sublens = str(d.get("sublens") or d.get("track") or "")
+            lsid = str((d.get("left") or {}).get("story_id") or "")
+            rsid = str((d.get("right") or {}).get("story_id") or "")
+            syn = by_pair.get((sublens, lsid, rsid))
+        d["synopsis"] = syn
+        if syn is not None:
+            attached += 1
+    return attached
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scratch", type=Path, default=DEFAULT_SCRATCH)
     parser.add_argument("--base-snapshot", type=Path, default=ROOT / ".local/discoveries.json")
     parser.add_argument("--db", type=Path, default=ROOT / ".local/reader-cache.duckdb")
+    parser.add_argument("--synopses", type=Path, default=ROOT / "api/data/match_synopses.json")
+    parser.add_argument("--synopses-only", action="store_true", help="Attach synopses to existing snapshot without recomputing clusters/scores")
     parser.add_argument("--out", type=Path, default=ROOT / ".local/discoveries.json")
     parser.add_argument("--out-gz", type=Path, default=ROOT / "api/data/discoveries.json.gz")
     args = parser.parse_args()
 
     t0 = time.monotonic()
+    if args.synopses_only:
+        with gzip.open(args.out_gz, "rt", encoding="utf-8") as fh:
+            snapshot = json.load(fh)
+        n_syn = _attach_synopses(snapshot.get("dossiers", []), args.synopses)
+        snapshot.setdefault("counts", {})["synopses"] = n_syn
+        raw_bytes = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_bytes(raw_bytes)
+        with gzip.open(args.out_gz, "wb", compresslevel=9) as gz:
+            gz.write(raw_bytes)
+        print(
+            f"Merged {n_syn}/{len(snapshot.get('dossiers', []))} display-only synopses in "
+            f"{time.monotonic() - t0:.2f}s ({args.out_gz.stat().st_size/1e3:.1f} KB gz)"
+        )
+        return
+
     base = json.loads(args.base_snapshot.read_text(encoding="utf-8"))
     con = duckdb.connect(str(args.db), read_only=True)
 
@@ -457,12 +521,15 @@ def main() -> None:
         n_groups=5,
     )
 
+    n_synopses = _attach_synopses(dossiers_out, args.synopses)
+
     counts = {
         "works": len(base["works"]),
         "traditions": len(tradition_map["traditions"]),
         "stories": sum(w["story_count"] for w in base["works"]),
         "resumptions": sum(w["resumption_count"] for w in base["works"]),
         "dossiers": len(dossiers_out),
+        "synopses": n_synopses,
         "dev_dossiers": sum(1 for d in dossiers_out if d["split"] == "dev"),
         "held_out_dossiers": sum(1 for d in dossiers_out if d["split"] == "held_out"),
         "cross_dossiers": sum(1 for d in dossiers_out if d["split"] == "cross"),

@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   type DiscoveriesResponse,
   type DiscoverySummary,
+  type MatchSynopsis,
   type Open,
   useResource,
 } from "../data/api";
@@ -27,6 +28,24 @@ function splitLabel(split: string) {
   if (split === "held_out") return "Held-out";
   if (split === "cross") return "Cross-split";
   return "Development";
+}
+
+function CardSynopsis({ synopsis }: { synopsis: MatchSynopsis | null }) {
+  if (!synopsis) return null;
+  return (
+    <div className="card-synopsis">
+      <div className="badge-row">
+        <span
+          className="badge badge-display"
+          title="Post-processing reading aid explaining this computed match; never used in scoring."
+        >
+          Display synopsis
+        </span>
+        <strong>{synopsis.headline}</strong>
+      </div>
+      <p>{synopsis.summary}</p>
+    </div>
+  );
 }
 
 function DiscoveryCard({ item, open }: { item: DiscoverySummary; open: Open }) {
@@ -56,6 +75,7 @@ function DiscoveryCard({ item, open }: { item: DiscoverySummary; open: Open }) {
       <p className="muted">
         {item.left.tradition} ({item.left.span}) ↔ {item.right.tradition} ({item.right.span})
       </p>
+      <CardSynopsis synopsis={item.synopsis} />
       {item.evidence.length > 0 && (
         <div className="chips">
           {item.evidence.slice(0, 4).map((ev) => (
@@ -74,14 +94,16 @@ function DiscoveryCard({ item, open }: { item: DiscoverySummary; open: Open }) {
           ))}
         </div>
       )}
-      <div className="preview-pair">
-        <p>
-          <strong>{item.left.work_title}:</strong> {item.left_preview}
-        </p>
-        <p>
-          <strong>{item.right.work_title}:</strong> {item.right_preview}
-        </p>
-      </div>
+      {!item.synopsis && (
+        <div className="preview-pair">
+          <p>
+            <strong>{item.left.work_title}:</strong> {item.left_preview}
+          </p>
+          <p>
+            <strong>{item.right.work_title}:</strong> {item.right_preview}
+          </p>
+        </div>
+      )}
     </article>
   );
 }
@@ -172,9 +194,10 @@ export function DiscoveriesList({ open }: { open: Open }) {
     <>
       <ViewHeader title="3-lens pairwise discoveries" detail="Independent verified comparisons" />
       <p className="muted">
-        Each comparison is verified under one of three explicit analytical lenses — Theme &amp;
-        Moral, Plot &amp; Action, or Concrete Motif — with rejection rules that drop single-word
-        surface collisions instead of justifying them.
+        Each comparison is computed and verified under one of three algorithmic lenses — Theme &amp;
+        Moral, Plot &amp; Action, or Concrete Motif. Plain-English synopses are post-processing
+        reading aids explaining what each passage says and why the lens matched them; they never
+        enter scoring or clustering.
       </p>
       <div className="tabs" role="group" aria-label="Similarity lens">
         {LENS_TABS.map(([key, label]) => (

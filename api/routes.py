@@ -767,6 +767,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
         l_actors = [a.get("label") or a.get("name") or "" for a in (cmp.get("left_actors") or [])[:4]]
         r_actors = [a.get("label") or a.get("name") or "" for a in (cmp.get("right_actors") or [])[:4]]
         evidence = list(d.get("evidence") or [])
+        syn = d.get("synopsis")
         if search_f:
             haystack = " ".join([
                 d["left"]["work_title"],
@@ -775,6 +776,9 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
                 d["right"]["tradition"],
                 d["left"]["span"],
                 d["right"]["span"],
+                (syn.get("headline", "") if isinstance(syn, dict) else ""),
+                (syn.get("summary", "") if isinstance(syn, dict) else ""),
+                (syn.get("why_matched", "") if isinstance(syn, dict) else ""),
                 *shared_concepts,
                 *l_actors,
                 *r_actors,
@@ -792,6 +796,7 @@ def handle_discoveries(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
             "ratio": d.get("ratio"),
             "n_pairs": d.get("n_pairs"),
             "evidence": evidence[:5],
+            "synopsis": syn if isinstance(syn, dict) else None,
             "left": {
                 "work_key": d["left"]["work_key"],
                 "work_title": d["left"]["work_title"],
@@ -849,6 +854,7 @@ def handle_dossier(store: ReaderStore, q: dict[str, str]) -> dict[str, Any]:
                 "lens": d.get("lens") or ("plot" if str(d.get("track", "")).startswith("A_") else "moral"),
                 "sublens": d.get("sublens") or d.get("track", ""),
                 "evidence": list(d.get("evidence") or []),
+                "synopsis": d.get("synopsis") if isinstance(d.get("synopsis"), dict) else None,
                 "comparison": cmp,
                 "left": _clean_dossier_side(d["left"]),
                 "right": _clean_dossier_side(d["right"]),
